@@ -1780,7 +1780,9 @@ function avisoDaFolha(folhas) {
   const atual = hoje().slice(0, 7);
   const mes = somarMeses(`${vista.mes < atual ? vista.mes : atual}-01`, -1).slice(0, 7);
   const fim = fimDoMes(`${mes}-01`);
+  // Recebimentos avulsos (sem contracheque) não "fecham em zero": o que sobra nelas é o que entrou e ainda não foi repassado.
   const sobras = folhas
+    .filter((c) => !ehAvulsa(c))
     .map((c) => ({ c, saldo: saldoNoDia(app, new Set([c.id]), fim) }))
     .filter((x) => x.saldo !== 0 && (!x.c.dataInicial || x.c.dataInicial <= fim));
   if (!sobras.length) return '';
