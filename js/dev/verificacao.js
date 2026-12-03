@@ -46,6 +46,7 @@ import * as parcelas from '../core/parcelas.js';
 import * as pin from '../core/pin.js';
 import * as sugestao from '../core/sugestao-etiquetas.js';
 import * as classes from '../core/classes.js';
+import * as pendencia from '../core/pendencia.js';
 
 const BANCO_DE_TESTE = 'appfinancas-teste';
 
@@ -3692,6 +3693,26 @@ caso('lançamento', 'classificação para filtrar: despesas, receitas e moviment
   igual(['transferencia', 'pagamento_fatura', 'aplicacao', 'resgate', 'provento', 'ajuste_caixa'].map((tipo) => c({ tipo, ativoId: tipo === 'aplicacao' || tipo === 'resgate' || tipo === 'provento' ? 'a' : undefined })),
     ['movimentacoes', 'movimentacoes', 'movimentacoes', 'movimentacoes', 'movimentacoes', 'movimentacoes'], 'o que só muda o dinheiro de lugar');
   igual([c({ tipo: 'despesa', fatura: {} }), c({ tipo: 'receita', liquido: {} })], ['movimentacoes', 'movimentacoes'], 'a fatura prevista e a renda que chega (líquido da folha)');
+});
+
+caso('cartão', 'agendada no cartão que passou do dia: dá para dar baixa, sem mudar de fatura; desfazer volta a agendada', async () => {
+  await limpar();
+  await log.registrarAparelho('meu-pc');
+  const ev = (t, d) => estado.aplicarEvento(t, d);
+  await ev('conta.criada', { id: 'cc', nome: 'Corrente', tipo: 'corrente', saldoInicial: 0, dataInicial: '2026-01-01' });
+  await ev('conta.criada', { id: 'cart', nome: 'Cartão', tipo: 'cartao', diaFechamento: 1, diaVencimento: 8, pagaCom: 'cc', dataInicial: '2026-01-01' });
+  await ev('lancamento.registrado', { id: 'net', tipo: 'despesa', valor: 6680, contaId: 'cart', categoriaId: null, dataCompetencia: '2026-11-29', dataCaixa: '2026-11-29', confirmado: false });
+  await ev('lancamento.registrado', { id: 'pen', tipo: 'despesa', valor: 1000, contaId: 'cart', categoriaId: null, dataCompetencia: '2026-11-29', dataCaixa: '2026-11-29', confirmado: false, pendente: true });
+  let e = await estado.calcular();
+  const ciclo = e.lancamentos.net.cicloFatura;
+  const baixa = pendencia.dadosDaBaixa(e, e.lancamentos.net, '2026-12-03');
+  igual([baixa.confirmado, baixa.faturaDesloca], [true, undefined], 'a agendada confirma e fica na fatura da compra');
+  igual(pendencia.dadosDaBaixa(e, e.lancamentos.pen, '2026-12-03').faturaDesloca, 1, 'a pendente (o banco cobrou depois) vai para a fatura do dia da baixa');
+  await ev('lancamento.alterado', { id: 'net', ...baixa });
+  e = await estado.calcular();
+  igual([e.lancamentos.net.confirmado, e.lancamentos.net.cicloFatura], [true, ciclo], 'confirmada, na mesma fatura');
+  const volta = pendencia.dadosDeFicarPendente(e, e.lancamentos.net);
+  igual([volta.confirmado, volta.pendente], [false, false], 'desfazer a baixa volta a agendada, não a pendente de débito');
 });
 
 async function limpar() {

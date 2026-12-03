@@ -31,17 +31,21 @@ export function dadosDaBaixa(estado, l, dia = hoje()) {
   const d = {
     confirmado: true,
     pendente: false,
-    baixaDe: { dataCaixa: l.dataCaixa, faturaDesloca: l.faturaDesloca ?? 0 },
+    baixaDe: { dataCaixa: l.dataCaixa, faturaDesloca: l.faturaDesloca ?? 0, pendente: Boolean(l.pendente) },
   };
-  if (noCartao(estado, l)) d.faturaDesloca = faturaDoDia(estado.contas[l.contaId], l.dataCompetencia, dia);
-  else if (l.dataCaixa > dia) d.dataCaixa = dia;
+  // No cartão, só a compra PENDENTE (o banco cobrou depois) muda de fatura. A compra agendada (a assinatura do dia 29,
+  // a que se lançou com data futura) já está na fatura certa: confirmar não a move (03/12/2026).
+  if (noCartao(estado, l)) {
+    if (l.pendente) d.faturaDesloca = faturaDoDia(estado.contas[l.contaId], l.dataCompetencia, dia);
+  } else if (l.dataCaixa > dia) d.dataCaixa = dia;
   return d;
 }
 
 /** O que muda ao deixar pendente (ou desfazer a baixa): volta ao que era antes dela. */
 export function dadosDeFicarPendente(estado, l) {
   const antes = l.baixaDe ?? {};
-  const d = { confirmado: false, pendente: true, baixaDe: null };
+  // Desfazer a baixa de uma agendada volta a agendada (não a "pendente de débito"); sem baixa anterior, fica pendente.
+  const d = { confirmado: false, pendente: l.baixaDe ? antes.pendente !== false : true, baixaDe: null };
   if (noCartao(estado, l)) d.faturaDesloca = antes.faturaDesloca ?? l.faturaDesloca ?? 0;
   else if (antes.dataCaixa) d.dataCaixa = antes.dataCaixa;
   return d;

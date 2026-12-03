@@ -1244,7 +1244,8 @@ Gravar assim?`)) return false;
     if (mudancas.custeadoPor !== undefined) mudancas.extraordinario = Boolean(mudancas.custeadoPor);
     // Pendente: marcar guarda como estava e para de contar; desmarcar é a baixa (no cartão, a fatura do dia).
     const pendenteAgora = el('pendente').checked && (tipo === 'despesa' || tipo === 'receita');
-    if (pendenteAgora !== Boolean(editando.pendente)) {
+    const esperavaAntes = Boolean(editando.pendente) || !editando.confirmado;
+    if (pendenteAgora !== esperavaAntes) {
       const mudou = pendenteAgora ? dadosDeFicarPendente(app, editando) : dadosDaBaixa(app, editando);
       // Se a data ou a fatura foram mexidas nesta mesma correção, o que se escolheu vale.
       if (mudancas.dataCaixa !== undefined) delete mudou.dataCaixa;
@@ -1893,7 +1894,9 @@ Gravar assim?`)) return false;
       escolhaComprador = null;
       valor.definir(l.valor);
       divisao.definir(l.divisao ?? null, l.valor);
-      el('pendente').checked = Boolean(l.pendente);
+      // Agendado (ainda não aconteceu) também vem marcado: desmarcar é dar baixa — era o que faltava para confirmar pela
+      // correção um lançamento que não saiu da conta (03/12/2026).
+      el('pendente').checked = Boolean(l.pendente) || !l.confirmado;
       el('desfazer').hidden = true;
       el('nova-etiqueta').value = '';
       // O "repete" mostra como o lançamento está: dentro de uma série viva,

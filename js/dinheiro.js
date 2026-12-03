@@ -2347,7 +2347,9 @@ function linhaHTML(l, ids, saldoApos = null) {
   // futuro — vira lançamento e cai na conta; o agendado que já está gravado é
   // confirmado. A vaga do botão existe em TODA linha, para os valores não saírem do prumo.
   const baixaDoPrevisto = l.projetado && l.recorrenciaId && !l.automatico;
-  const baixaDoAgendado = !l.projetado && !l.automatico && !l.fatura && !l.liquido && !l.confirmado && (!l.cicloFatura || l.pendente) && l.tipo !== 'ajuste_caixa';
+  // No cartão também: a compra agendada (com data futura, ou a conta da série que virou lançamento) que já passou do dia
+  // ficava esmaecida sem ✓ e sem jeito de confirmar (03/12/2026).
+  const baixaDoAgendado = !l.projetado && !l.automatico && !l.fatura && !l.liquido && !l.confirmado && l.tipo !== 'ajuste_caixa';
   // A baixa dada por aqui se desfaz: volta a pendente, como estava antes dela.
   const desfazivel = !l.projetado && !l.automatico && !l.fatura && !l.liquido && l.confirmado && Boolean(l.baixaDe);
   const cairHoje = (l.dataCaixa ?? l.dataCompetencia) > hoje();
