@@ -66,6 +66,7 @@ const MARCACAO = `
       <p class="fica-sem-dono" data-dist="sobra"></p>
     </div>
     <ol class="linhas-distribuir" data-dist="linhas"></ol>
+    <div class="agendadas-dist" data-dist="agendadas" hidden></div>
     <label class="campo-simples campo-data-dist"><span class="miudo">data</span>
       <input type="date" data-dist="data"></label>
     <p class="recado" data-dist="recado" hidden></p>
@@ -246,6 +247,41 @@ export function criarJanelasDeEnvelope({ aoSalvar } = {}) {
       : '';
   }
 
+  /**
+   * As saídas já agendadas deste lugar: o aviso de que o dinheiro tem hora para sair, e de que envelope sai. Escolher
+   * um envelope liga a saída a ele: no dia, o dinheiro sai dele (e não do sem dono ou de outro envelope).
+   */
+  const NOME_DA_SAIDA = { resgate: 'resgate', despesa: 'despesa', transferencia: 'transferência', aplicacao: 'aplicação' };
+  function pintarAgendadas(app, itens, envelopes) {
+    const caixa = dist('agendadas');
+    caixa.hidden = !itens.length;
+    if (!itens.length) { caixa.innerHTML = ''; return; }
+    const opcoes = (atual) => `<option value="">sem envelope</option>${envelopes.map((v) => `<option value="${esc(v.id)}"${v.id === atual ? ' selected' : ''}>${esc(v.nome)}</option>`).join('')}`;
+    caixa.innerHTML = `<p class="miudo">já tem hora para sair daqui</p>${itens.map((x) => {
+      const l = app.lancamentos[x.id];
+      const nome = l?.detalheId ? app.detalhes?.[l.detalheId]?.nome : null;
+      return `<label class="linha-agendada-dist">
+        <span>${esc(formatar(x.valor))} · ${esc(nome ?? NOME_DA_SAIDA[x.tipo] ?? 'saída')} em ${esc(diaCurto(x.data))}</span>
+        <select data-saida="${esc(x.id)}" data-antes="${esc(x.envelopeId ?? '')}" aria-label="De que envelope sai">${opcoes(x.envelopeId)}</select>
+      </label>`;
+    }).join('')}`;
+  }
+
+  /** Grava de que envelope sai cada saída agendada que mudou na janela. */
+  async function salvarSaidas(app) {
+    for (const s of dist('agendadas').querySelectorAll('[data-saida]')) {
+      if (s.value === s.dataset.antes) continue;
+      const l = app.lancamentos[s.dataset.saida];
+      if (!l) continue;
+      const envelopeId = s.value || null;
+      // O gasto pago pelo envelope é custeio; o dinheiro que só muda de lugar leva o envelope como dono.
+      const dados = l.tipo === 'despesa'
+        ? { custeadoPor: envelopeId }
+        : { donos: envelopeId ? [{ envelopeId, valor: l.valor }] : [] };
+      await estado.aplicarEvento('lancamento.alterado', { id: l.id, ...dados });
+    }
+  }
+
   async function abrirDistribuir(idDoLugar, { envelopeId = null } = {}) {
     const app = await estado.calcular();
     lugarId = idDoLugar;
@@ -254,17 +290,13 @@ export function criarJanelasDeEnvelope({ aoSalvar } = {}) {
     dist('b-ok').textContent = 'Distribuir';
     const r = donosNoDia(app).porLugar.get(lugarId);
     const agendadas = saidasAgendadas(app, lugarId);
-    const livre = Math.max(0, r?.semDono ?? 0);
-    // O que já tem hora para sair não se distribui (ex.: R$ 600 livres — R$ 400 saem amanhã).
-    semDono = Math.max(0, livre - agendadas.total);
+    // O que tem hora para sair NÃO trava mais: muitas vezes é o próprio gasto do envelope (aplicou no começo do mês, o
+    // resgate do dia 15 paga o vale). Fica o aviso, e a pergunta de que envelope sai (03/12/2026).
+    semDono = Math.max(0, r?.semDono ?? 0);
     const ativo = app.ativos?.[lugarId];
     document.getElementById('titulo-distribuir').textContent = `Distribuir · ${nomeDoLugar(app, lugarId)}`;
     dist('cabeca').textContent = `${ativo ? `${app.contas[ativo.contaId]?.nome ?? ''} · ` : ''}${envelopeId ? 'Arraste ou digite quanto vai para o envelope.' : 'Arraste ou digite quanto vai para cada envelope.'} Cada linha vira um aporte; nada sai do lugar.`;
     dist('disponivel').textContent = formatar(semDono);
-    if (agendadas.total > 0 && livre > 0) {
-      const quando = agendadas.itens.length === 1 ? `em ${diaCurto(agendadas.itens[0].data)}` : `(${agendadas.itens.length} saídas agendadas)`;
-      dist('cabeca').textContent += ` ${formatar(livre)} sem dono — ${formatar(Math.min(livre, agendadas.total))} saem ${quando}.`;
-    }
     // O passo da barra: de real em real até R$ 1.000; acima, de 10 em 10.
     const passo = semDono > 100000 ? 1000 : 100;
 
@@ -303,6 +335,7 @@ export function criarJanelasDeEnvelope({ aoSalvar } = {}) {
         <span class="atalhos-dist">${atalhos}</span>
       </li>`;
     }).join('') || '<li class="vazio">Nenhum envelope ainda.</li>';
+    pintarAgendadas(app, agendadas.itens, todos);
     dist('data').value = hoje();
     recado(dist('recado'), '');
     pintarSobra();
@@ -332,6 +365,7 @@ export function criarJanelasDeEnvelope({ aoSalvar } = {}) {
     dist('b-ok').textContent = 'Ajustar';
     dist('disponivel').textContent = formatar(semDono);
     dist('campo-inteiro').hidden = true;
+    pintarAgendadas(app, [], []);
     const passo = semDono > 100000 ? 1000 : 100;
     const totais = donosNoDia(app).porEnvelope;
     const linhas = todos.map((v, i) => {
@@ -394,7 +428,8 @@ export function criarJanelasDeEnvelope({ aoSalvar } = {}) {
     // Campo escondido (lugar que não rende, ou aporte vindo da ficha): não mexe no "inteiro".
     const inteiro = dist('campo-inteiro').hidden ? antes : dist('inteiro').value || null;
     if (total > semDono) { recado(dist('recado'), `Há ${formatar(semDono)} sem dono aqui: não dá para aportar ${formatar(total)}.`); return; }
-    if (!linhas.length && inteiro === antes) { distJ.close(); return; }
+    await salvarSaidas(app);
+    if (!linhas.length && inteiro === antes) { distJ.close(); await depois(); return; }
     const data = dist('data').value || hoje();
     for (const x of linhas) {
       await estado.aplicarEvento('envelope.alocado', { id: novoId('alo'), lugarId, de: null, para: x.envelopeId, valor: x.valor, data });

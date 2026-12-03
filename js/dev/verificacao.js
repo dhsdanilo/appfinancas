@@ -3715,6 +3715,33 @@ caso('cartão', 'agendada no cartão que passou do dia: dá para dar baixa, sem 
   igual([volta.confirmado, volta.pendente], [false, false], 'desfazer a baixa volta a agendada, não a pendente de débito');
 });
 
+caso('envelope', 'resgate agendado do envelope: o dinheiro é do envelope até o dia, e no dia sai dele', async () => {
+  await limpar();
+  await log.registrarAparelho('meu-pc');
+  const ev = (t, d) => estado.aplicarEvento(t, d);
+  await ev('conta.criada', { id: 'cc', nome: 'Corrente', tipo: 'corrente', saldoInicial: 500000, dataInicial: '2026-11-01' });
+  await ev('conta.criada', { id: 'inv', nome: 'Investimentos', tipo: 'investimento', saldoInicial: 0, caixaEm: 'cc' });
+  await ev('ativo.criado', { id: 'cdb', contaId: 'inv', nome: 'CDB', classe: 'renda_fixa', unidade: 'valor' });
+  await ev('envelope.criado', { id: 'func', nome: 'Funcionário' });
+  await ev('lancamento.registrado', { id: 'ap', tipo: 'aplicacao', valor: 150000, contaId: 'cc', ativoId: 'cdb', dataCompetencia: '2026-12-01', dataCaixa: '2026-12-01', confirmado: true });
+  await ev('lancamento.registrado', { id: 'rg', tipo: 'resgate', valor: 150000, contaId: 'cc', ativoId: 'cdb', dataCompetencia: '2026-12-15', dataCaixa: '2026-12-15', confirmado: false });
+  let e = await estado.calcular();
+  const ag = envelopes.saidasAgendadas(e, 'cdb');
+  igual([ag.total, ag.itens[0].envelopeId], [150000, null], 'o resgate do dia 15 aparece como saída agendada, ainda sem envelope');
+  igual(envelopes.donosNoDia(e, '2026-12-03').porLugar.get('cdb').semDono, 150000, 'o sem dono do lugar não desconta o que ainda vai sair');
+  await ev('envelope.alocado', { id: 'a1', lugarId: 'cdb', de: null, para: 'func', valor: 150000, data: '2026-12-03' });
+  await ev('lancamento.alterado', { id: 'rg', donos: [{ envelopeId: 'func', valor: 150000 }] });
+  e = await estado.calcular();
+  igual(envelopes.saidasAgendadas(e, 'cdb').itens[0].envelopeId, 'func', 'a saída lembra de que envelope sai');
+  igual(envelopes.donosNoDia(e, '2026-12-03').porEnvelope.get('func').total, 150000, 'até o dia, o dinheiro é do envelope');
+  await ev('lancamento.alterado', { id: 'rg', confirmado: true });
+  await ev('lancamento.registrado', { id: 'vale', tipo: 'despesa', valor: 150000, contaId: 'cc', dataCompetencia: '2026-12-15', dataCaixa: '2026-12-15', confirmado: true, custeadoPor: 'func' });
+  e = await estado.calcular();
+  const d = envelopes.donosNoDia(e, '2026-12-15');
+  igual([d.porEnvelope.get('func').total, d.porEnvelope.get('func').estouro, d.porLugar.get('cc').semDono, d.furos.length], [0, 0, 350000, 0],
+    'no dia, o resgate leva o dinheiro do envelope à corrente e o vale o gasta, sem estouro nem furo');
+});
+
 async function limpar() {
   db.usarBanco(BANCO_DE_TESTE);
   await db.apagarTudo();

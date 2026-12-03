@@ -1055,6 +1055,14 @@ body[data-pagina="investimentos"] .acoes-topo .atalho { display: none; }
 .fica-sem-dono { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .fica-sem-dono.negativo { color: var(--alerta); }
 .dialogo-envelope .campo-data-dist { max-width: 200px; }
+/* As saídas que já têm data (o resgate do dia 15): aviso, e de que envelope sai. */
+.agendadas-dist { display: grid; gap: var(--e1); padding: var(--e2) var(--e3); border: 1px dashed var(--borda); border-radius: var(--raio-cartao); }
+.agendadas-dist p { margin: 0; color: var(--tinta-fraca); }
+.linha-agendada-dist { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 160px); gap: var(--e2); align-items: center; font-variant-numeric: tabular-nums; }
+.linha-agendada-dist select {
+  font: inherit; min-height: var(--alvo); padding: var(--e2) var(--e3);
+  border: 1px solid var(--borda); border-radius: var(--raio-controle); background: var(--superficie); color: var(--tinta);
+}
 /* Distribuir com barra (pedido dele): o disponível parado no alto, a barra
    que enche com a cor de cada envelope, e em cada linha arrastar ou digitar. */
 .disponivel-dist { display: grid; gap: var(--e1); padding: var(--e3); border: 1px solid var(--borda); border-radius: var(--raio-cartao); }

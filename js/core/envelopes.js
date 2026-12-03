@@ -505,7 +505,9 @@ export function proximoDoProjeto(envelope) {
 /**
  * O que está agendado para sair de um lugar (ainda não confirmado): resgate do
  * ativo, ou saída da conta (despesa, transferência, aplicação). É dinheiro que
- * ainda está lá, mas já tem destino: não se distribui. { total, itens }
+ * ainda está lá e já tem hora para sair — às vezes justamente do envelope que
+ * se está enchendo (o vale do dia 15). A janela de distribuir avisa e pergunta
+ * de que envelope sai; não trava mais (03/12/2026). { total, itens }
  */
 export function saidasAgendadas(estado, lugarId) {
   const ehAtivo = Boolean(estado.ativos?.[lugarId]);
@@ -513,7 +515,10 @@ export function saidasAgendadas(estado, lugarId) {
   for (const l of visiveis(estado)) {
     if (l.confirmado || l.automatico) continue;
     const sai = ehAtivo ? l.ativoId === lugarId && l.tipo === 'resgate' : l.contaId === lugarId && sinalDeSaida(l) > 0;
-    if (sai) itens.push({ valor: l.valor, data: l.dataCaixa, id: l.id });
+    if (!sai) continue;
+    // De que envelope sai, se já foi dito: o gasto pago pelo envelope, ou o dono do dinheiro que se move.
+    const envelopeId = l.custeadoPor ?? (l.donos ?? []).find((d) => d.envelopeId && d.valor > 0)?.envelopeId ?? null;
+    itens.push({ valor: l.valor, data: l.dataCaixa, id: l.id, tipo: l.tipo, envelopeId });
   }
   itens.sort((a, b) => (a.data < b.data ? -1 : 1));
   return { total: itens.reduce((t, x) => t + x.valor, 0), itens };
