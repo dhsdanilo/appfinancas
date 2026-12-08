@@ -449,14 +449,30 @@
       <label for="en-minimo">Custo de disponibilidade (kWh) <span class="opcional">· mínimo cobrado</span></label>
       <input type="text" id="en-minimo" name="minimo" inputmode="decimal" autocomplete="off" placeholder="30">
     </div>
-    <p class="titulo-bloco">kWh do mês · saem das leituras (ou digite)</p>
+    <label class="linha-check campo largo" for="en-media">
+      <input type="checkbox" id="en-media" name="media">
+      <span>Fatura por média <span class="opcional">· a concessionária não leu o medidor</span></span>
+    </label>
+    <p class="titulo-bloco" id="en-titulo-kwh">kWh do mês · saem das leituras (ou digite)</p>
     <div class="campo">
-      <label for="en-consumo">Consumo da concessionária</label>
+      <label for="en-consumo" id="en-rotulo-consumo">Consumo da concessionária</label>
       <input type="text" id="en-consumo" name="consumo" inputmode="decimal" autocomplete="off" placeholder="925">
     </div>
     <div class="campo">
-      <label for="en-injetado">Injetado na rede</label>
+      <label for="en-injetado" id="en-rotulo-injetado">Injetado na rede</label>
       <input type="text" id="en-injetado" name="injetado" inputmode="decimal" autocomplete="off" placeholder="229">
+    </div>
+    <div id="en-bloco-media" hidden>
+      <p class="titulo-bloco">kWh que a fatura trouxe · pela média</p>
+      <div class="campo">
+        <label for="en-consumo-fatura">Consumo na fatura</label>
+        <input type="text" id="en-consumo-fatura" name="consumoFatura" inputmode="decimal" autocomplete="off" placeholder="850">
+      </div>
+      <div class="campo">
+        <label for="en-injetado-fatura">Injetado na fatura</label>
+        <input type="text" id="en-injetado-fatura" name="injetadoFatura" inputmode="decimal" autocomplete="off" placeholder="200">
+      </div>
+      <p class="nota-rel" id="en-media-nota">Acima ficam os kWh reais do medidor; aqui, o que a concessionária cobrou. A conta esperada segue a fatura; a economia e os gráficos seguem o real.</p>
     </div>
     <div class="campo">
       <label for="en-producao">Produzido pelo sistema (inversor)</label>

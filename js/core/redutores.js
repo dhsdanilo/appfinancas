@@ -26,7 +26,7 @@ export const AREAS_PADRAO = ['caixa', 'cartoes'];
  * **Suba este número sempre que mexer em `estadoVazio()` ou na forma que um
  * redutor produz.** O cache é descartável: subir aqui custa um recálculo.
  */
-export const VERSAO_ESTADO = 39;
+export const VERSAO_ESTADO = 40;
 
 /** Anota de que dia em diante um lugar é inteiro de um envelope (ou de nenhum). Sem data = desde sempre. */
 function marcarInteiro(e, lugarId, envelopeId, desde) {
@@ -457,6 +457,10 @@ export const redutores = {
       antConsumo: d.antConsumo ?? null,
       antInjetada: d.antInjetada ?? null,
       injetado: d.injetado ?? null,
+      // Fatura por média: consumo e injetado acima são o REAL (do medidor); aqui o que a fatura cobrou.
+      media: Boolean(d.media),
+      consumoFatura: d.media ? d.consumoFatura ?? null : null,
+      injetadoFatura: d.media ? d.injetadoFatura ?? null : null,
       producao: d.producao ?? null,
       // O saldo de créditos de kWh no fim do mês (o que sobrou de injetar mais do que consumir), digitado da fatura.
       saldo: d.saldo ?? null,

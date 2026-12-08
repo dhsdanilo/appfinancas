@@ -59,7 +59,12 @@ export function calculoDoMes(r, creditos = 0) {
   // O Fio B não vem numa linha da fatura: aparece como a diferença entre a TUSD do consumo e a TUSD da "energia
   // injetada" (que volta como crédito por menos), vezes os kWh compensados — o que a rede consumiu e foi abatido pela
   // injeção e pelos créditos. Sem a TUSD da injetada, vale o que se digitou antes (valor, ou tarifa × parte do ano).
-  const compensada = Math.max(0, Math.min(r.consumo, injetado + creditos));
+  // Fatura por média (a concessionária não leu o medidor): o que ela COBROU é digitado à parte. A conta esperada, o Fio B
+  // e o que foi compensado seguem a fatura; o consumo real, o custo integral e a economia seguem o medidor (10/12/2026).
+  const porMedia = Boolean(r.media);
+  const consumoF = porMedia && r.consumoFatura != null ? r.consumoFatura : r.consumo;
+  const injetadoF = porMedia && r.injetadoFatura != null ? r.injetadoFatura : injetado;
+  const compensada = Math.max(0, Math.min(consumoF, injetadoF + creditos));
   const fioB6 = r.tusdInj6 ? Math.max(0, r.tusd6 - r.tusdInj6) : null;
   const fioBPct = fioB6 != null ? null : r.fiobPct ?? fioBPercentual(r.mes);
   const fioB = fioB6 != null
@@ -67,7 +72,7 @@ export function calculoDoMes(r, creditos = 0) {
     : r.fiobValor ?? (r.fiob6 ? Math.round((compensada * r.fiob6 * fioBPct) / 100 / 10000) : 0);
   // A conta que as leituras indicam: a energia que sobrou na rede + o Fio B, nunca menos que o mínimo (custo de
   // disponibilidade, que o Fio B já cobre quando é maior), mais a iluminação.
-  const energiaNaRede = Math.round((Math.max(0, r.consumo - injetado - creditos) * tarifa6) / 10000);
+  const energiaNaRede = Math.round((Math.max(0, consumoF - injetadoF - creditos) * tarifa6) / 10000);
   const contaEsperada = Math.max(energiaNaRede + fioB, Math.round((minimo * tarifa6) / 10000)) + (r.ilum ?? 0);
   const custoEnergia = Math.round((Math.max(consumoReal, minimo) * tarifa6) / 10000);
   const custoIntegral = custoEnergia + (r.ilum ?? 0);
@@ -80,7 +85,13 @@ export function calculoDoMes(r, creditos = 0) {
     diretoFV,
     consumoReal,
     // O que a concessionária de fato cobra por energia: o consumo menos o abatido.
-    faturado: Math.max(0, r.consumo - injetado),
+    faturado: Math.max(0, consumoF - injetadoF),
+    porMedia,
+    consumoFatura: consumoF,
+    injetadoFatura: injetadoF,
+    // O quanto a média errou: real − faturado (positivo = a fatura veio com menos do que se usou/injetou).
+    difConsumo: porMedia ? r.consumo - consumoF : 0,
+    difInjetado: porMedia ? injetado - injetadoF : 0,
     minimo,
     // O menor que a fatura pode ser, e a conta que as leituras indicam (com o mínimo como piso).
     minimoPagar: minimo ? Math.round((minimo * tarifa6) / 10000) + (r.ilum ?? 0) : null,

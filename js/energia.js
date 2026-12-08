@@ -90,7 +90,7 @@ async function pintar() {
 
   const linhasDaTabela = [...doPeriodo].reverse().map(({ registro: r, calculo: c }) => c
     ? `<tr data-en-mes="${esc(r.mes)}" tabindex="0">
-        <td>${esc(mesCurto(r.mes))}${c.inconsistente ? ' <span class="aviso-mini" title="Injetou mais do que produziu: confira as leituras">!</span>' : ''}</td>
+        <td>${esc(mesCurto(r.mes))}${c.inconsistente ? ' <span class="aviso-mini" title="Injetou mais do que produziu: confira as leituras">!</span>' : ''}${c.porMedia ? `<small class="fino-energia" title="A fatura trouxe ${kwh(c.consumoFatura)} de consumo e ${kwh(c.injetadoFatura)} injetados; os números ao lado são os reais">fatura por média</small>` : ''}</td>
         <td>${kwh(c.consumoReal)}</td><td>${kwh(c.consumo)}</td><td>${kwh(c.injetado)}</td><td>${kwh(c.diretoFV)}</td>
         <td>${reais(c.custoIntegral)}</td>
         <td>${c.conta != null ? reais(c.conta) : `<span class="estimado-energia" title="Estimada pelas leituras: vale a da fatura quando você digitar">~${reais(c.contaEsperada)}</span>`}${c.fioB > 0 ? `<small class="fino-energia">com Fio B ${reais(c.fioB)}</small>` : ''}${r.vencimento ? `<small class="fino-energia">vence ${esc(r.vencimento.slice(8, 10))}/${esc(r.vencimento.slice(5, 7))}</small>` : ''}</td>
@@ -264,6 +264,9 @@ function lerRegistro() {
     mes: f.mes.value,
     consumo: kwhDeTexto(f.consumo.value),
     injetado: kwhDeTexto(f.injetado.value) ?? 0,
+    media: f.media.checked,
+    consumoFatura: f.media.checked ? kwhDeTexto(f.consumoFatura.value) : null,
+    injetadoFatura: f.media.checked ? kwhDeTexto(f.injetadoFatura.value) ?? 0 : null,
     leituraConsumo: kwhDeTexto(f.leituraConsumo.value),
     leituraInjetada: kwhDeTexto(f.leituraInjetada.value),
     antConsumo: mesComLeituraAntes(f.mes.value) ? null : kwhDeTexto(f.antConsumo.value),
@@ -281,8 +284,21 @@ function lerRegistro() {
   };
 }
 
+/**
+ * "Fatura por média": só então o mês pede dois registros — o real (do medidor, nos campos de sempre) e o que a fatura
+ * cobrou. Sem a caixa, o formulário é o normal.
+ */
+function pintarMedia() {
+  const media = campos().media.checked;
+  $('en-bloco-media').hidden = !media;
+  $('en-titulo-kwh').textContent = media ? 'kWh reais do mês · do medidor (ou digite)' : 'kWh do mês · saem das leituras (ou digite)';
+  $('en-rotulo-consumo').textContent = media ? 'Consumo real' : 'Consumo da concessionária';
+  $('en-rotulo-injetado').textContent = media ? 'Injetado real' : 'Injetado na rede';
+}
+
 /** A conta ao vivo, embaixo dos campos, enquanto se digita. */
 function pintarPrevia() {
+  pintarMedia();
   pintarSugestao();
   const reg = lerRegistro();
   const c = calculoDoMes(reg, creditosAntes(app, reg.mes));
@@ -293,6 +309,7 @@ function pintarPrevia() {
     ${c.fioB > 0 ? `<span>Fio B <strong>${reais(c.fioB)}</strong> (${kwh(c.compensada)} compensados${c.fioB6 != null ? ` × R$ ${(c.fioB6 / 1e6).toFixed(6).replace('.', ',')}` : c.fioBPct != null ? ` · ${c.fioBPct}%` : ''})</span>` : ''}
     ${c.minimoPagar != null ? `<span>mínimo a pagar <strong>${reais(c.minimoPagar)}</strong> (${kwh(c.minimo)})</span><span>conta pelas leituras <strong>${reais(c.contaEsperada)}</strong></span>` : ''}
     <span>custo integral <strong>${reais(c.custoIntegral)}</strong></span>${c.economia != null ? `<span>economia <strong class="${c.economia >= 0 ? 'positivo' : 'negativo'}">${reais(c.economia)}</strong></span>` : ''}
+    ${c.porMedia ? `<span>fatura por média: cobrou ${kwh(c.consumoFatura)} de consumo e ${kwh(c.injetadoFatura)} injetados · real − fatura: ${kwh(c.difConsumo)} de consumo, ${kwh(c.difInjetado)} de injeção</span>` : ''}
     ${c.sobra > 0 ? `<span>injetou ${kwh(c.sobra)} a mais do que consumiu: vira crédito</span>` : ''}
     ${c.inconsistente ? '<span class="negativo">Injetou mais do que produziu: confira as leituras.</span>' : ''}`;
 }
@@ -300,11 +317,13 @@ function pintarPrevia() {
 /** Sob o campo do saldo: o que as leituras sugerem, com um toque para usar. */
 function pintarSugestao() {
   const f = campos();
-  const consumo = kwhDeTexto(f.consumo.value);
-  const s = f.mes.value && consumo != null ? sugestaoDeSaldo(app, f.mes.value, consumo, kwhDeTexto(f.injetado.value) ?? 0) : null;
+  // O saldo de créditos é o que a fatura mostra: com média, a conta é pelos kWh da fatura, não pelos do medidor.
+  const doMedidor = !f.media.checked;
+  const consumo = kwhDeTexto(doMedidor ? f.consumo.value : f.consumoFatura.value);
+  const injetado = (kwhDeTexto(doMedidor ? f.injetado.value : f.injetadoFatura.value)) ?? 0;
+  const s = f.mes.value && consumo != null ? sugestaoDeSaldo(app, f.mes.value, consumo, injetado) : null;
   const saida = $('en-sugestao');
   if (!s) { saida.hidden = true; return; }
-  const injetado = kwhDeTexto(f.injetado.value) ?? 0;
   saida.hidden = false;
   saida.innerHTML = `Pelas leituras: saldo anterior ${kwh(s.anterior)} + injetado ${kwh(injetado)} − consumo ${kwh(consumo)} = <strong>${kwh(s.sugerido)}</strong>.
     <button type="button" class="elo" data-en-usar="${s.sugerido}">usar</button> <span class="fino">O que vale é o saldo que a fatura mostra.</span>`;
@@ -327,6 +346,9 @@ function abrir(mes = null) {
   f.antInjetada.value = existente?.antInjetada != null ? campoKwh(existente.antInjetada) : '';
   f.consumo.value = existente ? campoKwh(existente.consumo) : '';
   f.injetado.value = existente ? campoKwh(existente.injetado) : '';
+  f.media.checked = Boolean(existente?.media);
+  f.consumoFatura.value = existente?.consumoFatura != null ? campoKwh(existente.consumoFatura) : '';
+  f.injetadoFatura.value = existente?.injetadoFatura != null ? campoKwh(existente.injetadoFatura) : '';
   f.producao.value = existente ? campoKwh(existente.producao) : '';
   f.saldo.value = existente ? campoKwh(existente.saldo) : '';
   // O mínimo é do medidor, não do mês: o mês novo parte do último.
@@ -365,7 +387,8 @@ const avisar = (t) => { $('en-aviso').textContent = t; $('en-aviso').hidden = !t
 async function salvar() {
   const r = lerRegistro();
   if (!/^\d{4}-\d{2}$/.test(r.mes)) return avisar('Escolha o mês da fatura.');
-  if (r.consumo == null) return avisar('Falta o consumo da concessionária, em kWh.');
+  if (r.consumo == null) return avisar(r.media ? 'Falta o consumo real, em kWh (leitura do medidor).' : 'Falta o consumo da concessionária, em kWh.');
+  if (r.media && r.consumoFatura == null) return avisar('Falta o consumo que a fatura trouxe pela média, em kWh.');
   if (r.producao == null) return avisar('Falta o que o sistema produziu no mês, em kWh.');
   if (!r.te6 || !r.tusd6) return avisar('Faltam as tarifas TE e TUSD (R$/kWh, com tributos).');
   // Mudou o mês de um registro que já existia: o antigo sai, o novo entra.

@@ -3742,6 +3742,20 @@ caso('envelope', 'resgate agendado do envelope: o dinheiro é do envelope até o
     'no dia, o resgate leva o dinheiro do envelope à corrente e o vale o gasta, sem estouro nem furo');
 });
 
+caso('energia', 'fatura por média: a conta segue a fatura, o custo integral e a economia seguem o medidor', async () => {
+  const base = { mes: '2026-11', producao: 700, te6: 400000, tusd6: 300000, bandeira6: 0, ilum: 1000, conta: 20000 };
+  const pelaFatura = energia.calculoDoMes({ ...base, consumo: 850, injetado: 200 });
+  const peloMedidor = energia.calculoDoMes({ ...base, consumo: 900, injetado: 600 });
+  const media = energia.calculoDoMes({ ...base, consumo: 900, injetado: 600, media: true, consumoFatura: 850, injetadoFatura: 200 });
+  igual([media.contaEsperada, media.fioB, media.compensada, media.faturado], [pelaFatura.contaEsperada, pelaFatura.fioB, pelaFatura.compensada, pelaFatura.faturado],
+    'a conta esperada, o Fio B e o compensado vêm dos kWh da fatura');
+  igual([media.consumoReal, media.custoIntegral, media.diretoFV, media.sobra], [peloMedidor.consumoReal, peloMedidor.custoIntegral, peloMedidor.diretoFV, peloMedidor.sobra],
+    'o consumo real, o custo integral e o que se produziu seguem o medidor');
+  igual([media.difConsumo, media.difInjetado], [50, 400], 'mostra o quanto a média errou (real − fatura)');
+  const normal = energia.calculoDoMes({ ...base, consumo: 900, injetado: 600, consumoFatura: 1, injetadoFatura: 1 });
+  igual(normal.contaEsperada, peloMedidor.contaEsperada, 'sem a caixa ligada, os kWh da fatura são ignorados');
+});
+
 async function limpar() {
   db.usarBanco(BANCO_DE_TESTE);
   await db.apagarTudo();
