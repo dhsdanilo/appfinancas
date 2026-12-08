@@ -467,16 +467,19 @@
       <input type="checkbox" id="en-media" name="media">
       <span>Fatura por média <span class="opcional">· a concessionária não leu o medidor</span></span>
     </label>
-    <p class="titulo-bloco" id="en-media-titulo" hidden>o que a fatura trouxe · pela média</p>
-    <div class="campo" id="en-campo-consumo-fatura" hidden>
-      <label for="en-consumo-fatura">Consumo na fatura (kWh)</label>
-      <input type="text" id="en-consumo-fatura" name="consumoFatura" inputmode="decimal" autocomplete="off" placeholder="850">
+    <p class="titulo-bloco" id="en-media-titulo" hidden>leituras que a fatura mostrou · pela média</p>
+    <div class="campo" id="en-campo-leitura-consumo-fatura" hidden>
+      <label for="en-leitura-consumo-fatura">Leitura na fatura · consumo</label>
+      <input type="text" id="en-leitura-consumo-fatura" name="leituraConsumoFatura" inputmode="decimal" autocomplete="off" placeholder="14790">
     </div>
-    <div class="campo" id="en-campo-injetado-fatura" hidden>
-      <label for="en-injetado-fatura">Injetado na fatura (kWh)</label>
-      <input type="text" id="en-injetado-fatura" name="injetadoFatura" inputmode="decimal" autocomplete="off" placeholder="200">
+    <div class="campo" id="en-campo-leitura-injetada-fatura" hidden>
+      <label for="en-leitura-injetada-fatura">Leitura na fatura · injeção</label>
+      <input type="text" id="en-leitura-injetada-fatura" name="leituraInjetadaFatura" inputmode="decimal" autocomplete="off" placeholder="3050">
     </div>
-    <p class="nota-rel" id="en-media-nota" hidden>O medidor (acima) é o real: vale para a economia e os gráficos. A fatura vale para a conta esperada.</p>
+    <p class="nota-rel" id="en-resumo-fatura" hidden></p>
+    <input type="hidden" name="consumoFatura">
+    <input type="hidden" name="injetadoFatura">
+    <p class="nota-rel" id="en-media-nota" hidden>As leituras do medidor (acima) são as reais: valem para a economia e os gráficos. As da fatura valem para a conta esperada.</p>
     <div class="campo largo">
       <label for="en-saldo">Saldo de créditos no fim do mês <span class="opcional">· opcional</span></label>
       <input type="text" id="en-saldo" name="saldo" inputmode="decimal" autocomplete="off" placeholder="0">

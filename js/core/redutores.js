@@ -459,6 +459,10 @@ export const redutores = {
       injetado: d.injetado ?? null,
       // Fatura por média: consumo e injetado acima são o REAL (do medidor); aqui o que a fatura cobrou.
       media: Boolean(d.media),
+      // As leituras que a fatura mostrou (a concessionária estima o mostrador): o consumo/injetado da fatura saem da diferença
+      // para as da fatura do mês anterior — que, num mês normal, são as próprias leituras do medidor.
+      leituraConsumoFatura: d.media ? d.leituraConsumoFatura ?? null : null,
+      leituraInjetadaFatura: d.media ? d.leituraInjetadaFatura ?? null : null,
       consumoFatura: d.media ? d.consumoFatura ?? null : null,
       injetadoFatura: d.media ? d.injetadoFatura ?? null : null,
       producao: d.producao ?? null,

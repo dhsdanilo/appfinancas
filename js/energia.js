@@ -251,6 +251,16 @@ function aplicarLeituras() {
   const injetadaAnt = antes ? antes.leituraInjetada : kwhDeTexto(f.antInjetada.value);
   par(consumoAtual, consumoAnt, f.consumo, 'consumo');
   par(injetadaAtual, injetadaAnt, f.injetado, 'injeção');
+  // Fatura por média: o mostrador que a fatura trouxe se compara com o da fatura anterior (num mês normal, o do medidor).
+  if (f.media.checked) {
+    const doAntes = (campo, campoFatura) => (antes ? (antes.media && antes[campoFatura] != null ? antes[campoFatura] : antes[campo]) : null);
+    const fConsumoAnt = antes ? doAntes('leituraConsumo', 'leituraConsumoFatura') : consumoAnt;
+    const fInjetadaAnt = antes ? doAntes('leituraInjetada', 'leituraInjetadaFatura') : injetadaAnt;
+    f.consumoFatura.value = '';
+    f.injetadoFatura.value = '';
+    par(kwhDeTexto(f.leituraConsumoFatura.value), fConsumoAnt, f.consumoFatura, 'consumo (na fatura)');
+    par(kwhDeTexto(f.leituraInjetadaFatura.value), fInjetadaAnt, f.injetadoFatura, 'injeção (na fatura)');
+  }
   if (antes && (consumoAtual != null || injetadaAtual != null)) {
     nota.textContent = `Anterior (${nomeDoMes(antes.mes)}): consumo ${antes.leituraConsumo}${antes.leituraInjetada != null ? `, injeção ${antes.leituraInjetada}` : ''}.`;
     nota.hidden = false;
@@ -267,6 +277,8 @@ function lerRegistro() {
     media: f.media.checked,
     consumoFatura: f.media.checked ? kwhDeTexto(f.consumoFatura.value) : null,
     injetadoFatura: f.media.checked ? kwhDeTexto(f.injetadoFatura.value) ?? 0 : null,
+    leituraConsumoFatura: f.media.checked ? kwhDeTexto(f.leituraConsumoFatura.value) : null,
+    leituraInjetadaFatura: f.media.checked ? kwhDeTexto(f.leituraInjetadaFatura.value) : null,
     leituraConsumo: kwhDeTexto(f.leituraConsumo.value),
     leituraInjetada: kwhDeTexto(f.leituraInjetada.value),
     antConsumo: mesComLeituraAntes(f.mes.value) ? null : kwhDeTexto(f.antConsumo.value),
@@ -291,7 +303,15 @@ function lerRegistro() {
 function pintarMedia() {
   const f = campos();
   const media = f.media.checked;
-  for (const id of ['en-media-titulo', 'en-campo-consumo-fatura', 'en-campo-injetado-fatura', 'en-media-nota']) $(id).hidden = !media;
+  for (const id of ['en-media-titulo', 'en-campo-leitura-consumo-fatura', 'en-campo-leitura-injetada-fatura', 'en-media-nota']) $(id).hidden = !media;
+  // Os dois registros da média: as leituras do medidor (real) e as da fatura. Os rótulos dizem qual é qual.
+  const rotulo = (id, texto) => { const l = document.querySelector(`label[for="${id}"]`); if (l) l.textContent = texto; };
+  rotulo('en-leitura-consumo', media ? 'Leitura real do medidor · consumo' : 'Leitura atual · consumo');
+  rotulo('en-leitura-injetada', media ? 'Leitura real do medidor · injeção' : 'Leitura atual · injeção');
+  const fc = kwhDeTexto(f.consumoFatura.value);
+  const fi = kwhDeTexto(f.injetadoFatura.value);
+  $('en-resumo-fatura').hidden = !(media && fc != null && fi != null);
+  if (!$('en-resumo-fatura').hidden) $('en-resumo-fatura').textContent = `Pela fatura: consumo ${kwh(fc)} · injeção ${kwh(fi)}.`;
   // Com as duas leituras do medidor, os kWh saem delas: ficam só como resumo, sem campo para digitar (o que ele prefere).
   // Sem leitura (mês antigo, ou o medidor ainda não foi lido), os campos de kWh voltam.
   const consumo = kwhDeTexto(f.consumo.value);
@@ -356,6 +376,8 @@ function abrir(mes = null) {
   f.media.checked = Boolean(existente?.media);
   f.consumoFatura.value = existente?.consumoFatura != null ? campoKwh(existente.consumoFatura) : '';
   f.injetadoFatura.value = existente?.injetadoFatura != null ? campoKwh(existente.injetadoFatura) : '';
+  f.leituraConsumoFatura.value = existente?.leituraConsumoFatura != null ? campoKwh(existente.leituraConsumoFatura) : '';
+  f.leituraInjetadaFatura.value = existente?.leituraInjetadaFatura != null ? campoKwh(existente.leituraInjetadaFatura) : '';
   f.producao.value = existente ? campoKwh(existente.producao) : '';
   f.saldo.value = existente ? campoKwh(existente.saldo) : '';
   // O mínimo é do medidor, não do mês: o mês novo parte do último.
@@ -395,7 +417,7 @@ async function salvar() {
   const r = lerRegistro();
   if (!/^\d{4}-\d{2}$/.test(r.mes)) return avisar('Escolha o mês da fatura.');
   if (r.consumo == null) return avisar(r.media ? 'Falta o consumo real, em kWh (leitura do medidor).' : 'Falta o consumo da concessionária, em kWh.');
-  if (r.media && r.consumoFatura == null) return avisar('Falta o consumo que a fatura trouxe pela média, em kWh.');
+  if (r.media && (r.leituraConsumoFatura == null || r.consumoFatura == null)) return avisar('Faltam as leituras que a fatura mostrou (consumo e injeção), ou a leitura da fatura anterior para comparar.');
   if (r.producao == null) return avisar('Falta o que o sistema produziu no mês, em kWh.');
   if (!r.te6 || !r.tusd6) return avisar('Faltam as tarifas TE e TUSD (R$/kWh, com tributos).');
   // Mudou o mês de um registro que já existia: o antigo sai, o novo entra.
@@ -543,7 +565,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 $('f-energia')?.addEventListener('input', (ev) => {
-  if (['leituraConsumo', 'leituraInjetada', 'antConsumo', 'antInjetada'].includes(ev.target.name)) aplicarLeituras();
+  if (['leituraConsumo', 'leituraInjetada', 'antConsumo', 'antInjetada', 'leituraConsumoFatura', 'leituraInjetadaFatura', 'media'].includes(ev.target.name)) aplicarLeituras();
   pintarPrevia();
 });
 $('f-energia')?.addEventListener('submit', async (e) => {
