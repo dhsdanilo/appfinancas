@@ -289,11 +289,18 @@ function lerRegistro() {
  * cobrou. Sem a caixa, o formulário é o normal.
  */
 function pintarMedia() {
-  const media = campos().media.checked;
-  $('en-bloco-media').hidden = !media;
-  $('en-titulo-kwh').textContent = media ? 'kWh reais do mês · do medidor (ou digite)' : 'kWh do mês · saem das leituras (ou digite)';
-  $('en-rotulo-consumo').textContent = media ? 'Consumo real' : 'Consumo da concessionária';
-  $('en-rotulo-injetado').textContent = media ? 'Injetado real' : 'Injetado na rede';
+  const f = campos();
+  const media = f.media.checked;
+  for (const id of ['en-media-titulo', 'en-campo-consumo-fatura', 'en-campo-injetado-fatura', 'en-media-nota']) $(id).hidden = !media;
+  // Com as duas leituras do medidor, os kWh saem delas: ficam só como resumo, sem campo para digitar (o que ele prefere).
+  // Sem leitura (mês antigo, ou o medidor ainda não foi lido), os campos de kWh voltam.
+  const consumo = kwhDeTexto(f.consumo.value);
+  const injetado = kwhDeTexto(f.injetado.value);
+  const peloMedidor = kwhDeTexto(f.leituraConsumo.value) != null && kwhDeTexto(f.leituraInjetada.value) != null && consumo != null && injetado != null;
+  $('en-campo-consumo').hidden = peloMedidor;
+  $('en-campo-injetado').hidden = peloMedidor;
+  $('en-resumo-medidor').hidden = !peloMedidor;
+  if (peloMedidor) $('en-resumo-medidor').textContent = `Pelo medidor${media ? ' (o real)' : ''}: consumo ${kwh(consumo)} · injeção ${kwh(injetado)}.`;
 }
 
 /** A conta ao vivo, embaixo dos campos, enquanto se digita. */
