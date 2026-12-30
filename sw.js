@@ -1,7 +1,7 @@
 // Service worker: o que faz o app abrir sem internet.
 // design/01-visao.md princípio 7 — a sincronização é conveniência, não dependência.
 
-const CACHE = 'appfinancas-v190';
+const CACHE = 'appfinancas-v191';
 
 const CASCA = [
   './',
@@ -95,6 +95,8 @@ const CASCA = [
   'js/core/redutores.js',
   'js/core/datas.js',
   'js/core/cartao.js',
+  'js/core/categorias.js',
+  'js/core/nomes.js',
   'js/core/previsto.js',
   'js/core/cofrinho.js',
   'js/core/cotacoes.js',

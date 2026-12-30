@@ -47,6 +47,7 @@ import * as pin from '../core/pin.js';
 import * as sugestao from '../core/sugestao-etiquetas.js';
 import * as classes from '../core/classes.js';
 import * as pendencia from '../core/pendencia.js';
+import * as cats from '../core/categorias.js';
 
 const BANCO_DE_TESTE = 'appfinancas-teste';
 
@@ -2940,14 +2941,14 @@ caso('relatório', 'lançamento com mais de uma etiqueta: o valor se divide e a 
 
 caso('exportar', 'a planilha: BOM, ponto e vírgula, vírgula decimal, aspas e texto de banco protegido', async () => {
   const t = exportar.csvDosLancamentos([
-    { data: '2026-10-05', tipo: 'Despesa', descricao: 'Mercado; "mês"', detalhes: 'Alimentação · Conta', etiquetas: ['casa', 'fixo'], parcela: '2/3', situacao: 'realizado', valor: -12345 },
+    { data: '2026-10-05', tipo: 'Despesa', descricao: 'Mercado; "mês"', categoria: 'Mercado', subcategoria: 'Feira', detalhes: 'Alimentação · Conta', etiquetas: ['casa', 'fixo'], parcela: '2/3', situacao: 'realizado', valor: -12345 },
     { data: '2026-10-06', tipo: 'Receita', descricao: '=SOMA(A1)', detalhes: '', etiquetas: [], valor: 500000, situacao: 'previsto' },
   ]);
   igual(t.charCodeAt(0), 0xFEFF, 'começa com o BOM');
   const linhas = t.slice(1).split('\r\n');
-  igual(linhas[0], 'Data;Tipo;Descrição;Detalhes;Etiquetas;Parcela;Situação;Valor', 'o cabeçalho');
-  igual(linhas[1], '05/10/2026;Despesa;"Mercado; ""mês""";Alimentação · Conta;casa, fixo;2/3;realizado;-123,45', 'a linha com aspas e sinal');
-  igual(linhas[2], "06/10/2026;Receita;'=SOMA(A1);;;;previsto;5000,00", 'a fórmula do texto não executa');
+  igual(linhas[0], 'Data;Tipo;Descrição;Categoria;Subcategoria;Detalhes;Etiquetas;Parcela;Situação;Valor', 'o cabeçalho');
+  igual(linhas[1], '05/10/2026;Despesa;"Mercado; ""mês""";Mercado;Feira;Alimentação · Conta;casa, fixo;2/3;realizado;-123,45', 'a linha com aspas e sinal');
+  igual(linhas[2], "06/10/2026;Receita;'=SOMA(A1);;;;;;previsto;5000,00", 'a fórmula do texto não executa');
   igual(exportar.valorDaPlanilha(5), '0,05', 'centavos sem sinal');
 });
 
@@ -3754,6 +3755,107 @@ caso('energia', 'fatura por média: a conta segue a fatura, o custo integral e a
   igual([media.difConsumo, media.difInjetado], [50, 400], 'mostra o quanto a média errou (real − fatura)');
   const normal = energia.calculoDoMes({ ...base, consumo: 900, injetado: 600, consumoFatura: 1, injetadoFatura: 1 });
   igual(normal.contaEsperada, peloMedidor.contaEsperada, 'sem a caixa ligada, os kWh da fatura são ignorados');
+});
+
+// ── subcategorias (design/04 §2, D37) ─────────────────────────────────────
+
+/** Mercado (Feira, Limpeza), Casa (Reparos) e Farmácia, com compras em outubro e setembro de 2026. */
+async function comSubcategorias() {
+  await limpar();
+  await log.registrarAparelho('meu-pc');
+  const ev = estado.aplicarEvento;
+  await ev('conta.criada', { id: 'c', nome: 'Conta', tipo: 'corrente', saldoInicial: 0, dataInicial: '2026-09-01' });
+  for (const [id, nome, pai] of [['merc', 'Mercado', null], ['feira', 'Feira', 'merc'], ['limp', 'Limpeza', 'merc'], ['casa', 'Casa', null], ['rep', 'Reparos', 'casa'], ['farm', 'Farmácia', null]]) {
+    await ev('categoria.criada', { id, nome, pai, natureza: 'despesa' });
+  }
+  const lanca = (id, valor, categoriaId, dia = '2026-10-05', mais = {}) => ev('lancamento.registrado', { id, tipo: 'despesa', valor, contaId: 'c', categoriaId, dataCompetencia: dia, ...mais });
+  await lanca('l1', 8000, 'merc');
+  await lanca('l2', 2600, 'feira');
+  await lanca('l3', 3000, 'merc', '2026-10-06', { divisao: [{ categoriaId: 'merc', valor: 1000 }, { categoriaId: 'limp', valor: 1500 }, { categoriaId: 'farm', valor: 500 }] });
+  await lanca('l4', 700, 'farm');
+  await lanca('l5', 2000, 'feira', '2026-09-05');
+  return { ev, lanca };
+}
+const deOutubro = (e, sel, opcoes) => explorar.relatorio(e, sel, explorar.periodo(e, 'mes', '2026-10', '2026-12-30'), opcoes, '2026-12-30');
+
+caso('subcategoria', 'o relatório soma a família e abre nas subcategorias, sem contar duas vezes', async () => {
+  await comSubcategorias();
+  const e = await estado.calcular();
+  const r = deOutubro(e, null);
+  igual(r.total, 14300, 'o total');
+  igual(r.grupos.map((g) => [g.chave, g.valor, g.vezes]), [['merc', 13100, 3], ['farm', 1200, 2]], 'a compra dividida conta uma vez em Mercado');
+  igual(r.grupos[0].subs.map((s) => [s.chave, s.valor, s.anterior]), [['feira', 2600, 2000], ['limp', 1500, 0], ['merc', 9000, 0]], 'as subcategorias e, no fim, o que ficou sem');
+  igual(r.grupos[0].subs.reduce((t, s) => t + s.valor, 0), r.grupos[0].valor, 'as partes fecham com o total');
+  verdade(!r.grupos[1].subs, 'sem subcategoria, nada a abrir');
+  igual(r.series.map((s) => s.chave), ['merc', 'farm'], 'o gráfico empilha por principal');
+});
+
+caso('subcategoria', 'filtrar pela principal traz a família; pela subcategoria, só ela; as duas, uma vez', async () => {
+  await comSubcategorias();
+  const e = await estado.calcular();
+  const f = (...categorias) => deOutubro(e, { categorias });
+  igual(f('merc').total, 13100, 'a família, com a parte da compra dividida');
+  igual([f('merc').agrupar, f('merc').grupos.map((g) => g.chave)], ['sub', ['merc', 'feira', 'limp']], 'uma família só: a lista já se abre nela');
+  igual(f('feira').total, 2600, 'só a subcategoria');
+  igual(f('merc', 'feira').total, 13100, 'as duas não somam em dobro');
+  igual(f('merc', 'farm').agrupar, 'categoria', 'duas famílias: por principal');
+});
+
+caso('subcategoria', 'mover: vira subcategoria com o histórico, leva as dela, e nunca passa de dois níveis', async () => {
+  const { ev } = await comSubcategorias();
+  await ev('categoria.alterada', { id: 'casa', pai: 'merc' });
+  let e = await estado.calcular();
+  igual([e.categorias.casa.pai, e.categorias.rep.pai], ['merc', 'merc'], 'as subcategorias dela vão junto');
+  await ev('categoria.alterada', { id: 'farm', pai: 'feira' });
+  e = await estado.calcular();
+  igual(e.categorias.farm.pai, 'merc', 'para dentro de uma subcategoria: fica na principal dela');
+  await ev('categoria.alterada', { id: 'merc', pai: 'feira' });
+  e = await estado.calcular();
+  igual(e.categorias.merc.pai, null, 'nunca dentro de si mesma');
+  await ev('categoria.criada', { id: 'sal', nome: 'Salário', natureza: 'receita' });
+  await ev('categoria.alterada', { id: 'sal', pai: 'merc' });
+  await ev('categoria.alterada', { id: 'feira', pai: null });
+  e = await estado.calcular();
+  igual([e.categorias.sal.pai, e.categorias.feira.pai], [null, null], 'receita não entra em despesa; e volta a ser principal');
+  igual(e.lancamentos.l2.categoriaId, 'feira', 'o lançamento não se mexe');
+});
+
+caso('subcategoria', 'fundir leva as subcategorias, e desfazer devolve', async () => {
+  const { ev } = await comSubcategorias();
+  await ev('categoria.fundida', { id: 'f1', de: 'merc', para: 'casa' });
+  let e = await estado.calcular();
+  igual([e.categorias.feira.pai, e.categorias.limp.pai, e.lancamentos.l1.categoriaId], ['casa', 'casa', 'casa']);
+  await ev('fusao.desfeita', { id: 'f1' });
+  e = await estado.calcular();
+  igual([e.categorias.feira.pai, e.categorias.limp.pai, e.lancamentos.l1.categoriaId, e.categorias.rep.pai], ['merc', 'merc', 'merc', 'casa']);
+  await ev('categoria.fundida', { id: 'f2', de: 'merc', para: 'feira' });
+  e = await estado.calcular();
+  igual([e.categorias.feira.pai, e.categorias.limp.pai], [null, 'feira'], 'fundida numa das suas: ela assume o lugar');
+  await ev('fusao.desfeita', { id: 'f2' });
+  e = await estado.calcular();
+  igual([e.categorias.feira.pai, e.categorias.limp.pai], ['merc', 'merc']);
+  igual(limpo(await estado.recalcular()), limpo(e), 'cache == recálculo');
+});
+
+caso('subcategoria', 'arquivar a principal leva as subcategorias; ao voltar, só as que foram com ela', async () => {
+  const { ev } = await comSubcategorias();
+  await ev('categoria.arquivada', { id: 'limp', arquivada: true });
+  await ev('categoria.arquivada', { id: 'merc', arquivada: true });
+  let e = await estado.calcular();
+  igual(['merc', 'feira', 'limp'].map((x) => e.categorias[x].arquivada), [true, true, true]);
+  await ev('categoria.arquivada', { id: 'merc', arquivada: false });
+  e = await estado.calcular();
+  igual(['merc', 'feira', 'limp'].map((x) => e.categorias[x].arquivada), [false, false, true]);
+});
+
+caso('subcategoria', 'as listas de escolha: a principal seguida das suas; nomes iguais só em lugares diferentes', async () => {
+  await comSubcategorias();
+  const e = await estado.calcular();
+  igual(cats.emArvore(e).map((c) => c.nome), ['Casa', 'Casa · Reparos', 'Farmácia', 'Mercado', 'Mercado · Feira', 'Mercado · Limpeza']);
+  igual(cats.gemeaDe(e, 'FEIRA', { pai: 'merc' })?.id, 'feira');
+  igual(cats.gemeaDe(e, 'Feira', { pai: 'casa' }), null, 'em outra principal pode');
+  igual(cats.destinosDeMudanca(e, 'feira').map((c) => c.id), ['casa', 'farm']);
+  igual(cats.usosPorFamilia(e, lanc.lancados(e)).get('merc'), 4, 'cada lançamento uma vez');
 });
 
 async function limpar() {

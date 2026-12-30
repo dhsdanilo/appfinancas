@@ -13,6 +13,7 @@ import { umaVez } from './uma-vez.js';
 import { hoje } from '../core/datas.js';
 import { contaDoDinheiro } from '../core/investimentos.js';
 import { categoriaNaArea } from './areas.js';
+import { emArvore } from '../core/categorias.js';
 import {
   envelopesAtivos, ehProjeto, donosNoDia, nomeDoLugar, proximoDoProjeto,
 } from '../core/envelopes.js';
@@ -168,9 +169,7 @@ export function criarJanelasDeUso({ aoSalvar } = {}) {
   function pintarCategorias() {
     const conta = app.contas[pag('conta').value];
     const antes = pag('categoria').value;
-    const cats = Object.values(app.categorias)
-      .filter((c) => !c.arquivada && c.natureza === 'despesa' && categoriaNaArea(c, conta))
-      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const cats = emArvore(app, (c) => !c.arquivada && c.natureza === 'despesa' && categoriaNaArea(c, conta));
     pag('categoria').innerHTML = '<option value="">escolha</option>' + cats.map((c) => `<option value="${esc(c.id)}">${esc(c.nome)}</option>`).join('');
     if (antes) pag('categoria').value = antes;
   }

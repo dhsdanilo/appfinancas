@@ -7,6 +7,7 @@
 
 import { visiveis, saldoReal, hoje } from './lancamentos.js';
 import { saldoDevedor } from './divida.js';
+import { chaveDoNome } from './nomes.js';
 import { calendarioDaDivida, fimDasParcelas } from './parcelas.js';
 
 /**
@@ -135,6 +136,4 @@ export function acharPorNome(colecao, nome) {
   return Object.values(colecao).find((i) => chaveDoNome(i.nome) === chave) ?? null;
 }
 
-/** O nome sem caixa, sem espaço nas pontas e sem acento: "Aná" e "ana" são a mesma. */
-export const chaveDoNome = (nome) =>
-  String(nome).normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLocaleLowerCase('pt-BR');
+export { chaveDoNome };

@@ -23,6 +23,7 @@ import * as estado from './core/estado.js';
 import { novoId } from './core/id.js';
 import { deTexto } from './core/dinheiro.js';
 import { hoje, saldoReal, visiveis } from './core/lancamentos.js';
+import { emArvore, filhasDe, gemeaDe, destinosDeMudanca, usosPorFamilia } from './core/categorias.js';
 import { usos, podeRemover, podeArquivarConta, acharPorNome, chaveDoNome } from './core/listas.js';
 import { dinheiroHTML } from './app/dinheiro-html.js';
 import { NOVA_CONTA, CICLO, CONTRATO, EDITAR_CONTA } from './app/marcacao-gestao.js';
@@ -114,6 +115,9 @@ const NOME_DO_TIPO = {
 let app = null;
 let contagem = null;
 let confirmando = null; // "especie:id" esperando o segundo toque do apagar
+let movendo = null; // id da categoria escolhendo para onde ir
+let criandoSub = null; // id da principal que está ganhando subcategoria
+let familias = new Map(); // principal → lançamentos dela com as subcategorias
 let fundindo = null; // "especie:id" escolhendo em qual outro fundir
 
 // ── abas ──────────────────────────────────────────────────────────────────
@@ -285,6 +289,7 @@ function pintarContas() {
 }
 
 function pintarCategorias() {
+  familias = usosPorFamilia(app, visiveis(app));
   const categorias = Object.values(app.categorias);
   if (!categorias.length) {
     $('lista-categorias').innerHTML = vazio(
@@ -293,21 +298,29 @@ function pintarCategorias() {
     return;
   }
 
+  const desenhar = (c) => linha({
+    especie: 'categorias',
+    id: c.id,
+    nome: c.nome,
+    meta: chipsDeArea(c),
+    // A principal conta a família inteira, cada lançamento uma vez.
+    uso: textoDoUso(c.pai ? contagem.categorias.get(c.id) ?? 0 : familias.get(c.id) ?? 0),
+    arquivada: c.arquivada,
+    sub: Boolean(c.pai) && !c.arquivada,
+    extras: c.arquivada ? '' :
+      (c.pai ? '' : `<button type="button" class="elo" data-acao="sub" title="Criar uma subcategoria de ${escapar(c.nome)}">+ sub</button>`) +
+      (c.pai || destinosDeMudanca(app, c.id).length ? '<button type="button" class="elo" data-acao="mover">mover</button>' : ''),
+  });
+
   const bloco = (natureza, titulo) => {
     const lista = categorias.filter((c) => (c.natureza ?? 'despesa') === natureza);
     if (!lista.length) return '';
     return (
       divisor(titulo, lista.length) +
-      emBlocos(lista, (c) =>
-        linha({
-          especie: 'categorias',
-          id: c.id,
-          nome: c.nome,
-          meta: chipsDeArea(c),
-          uso: contarUso('categorias', c.id),
-          arquivada: c.arquivada,
-        })
-      )
+      lista.filter((c) => !c.arquivada && !c.pai).sort(porNome).map((c) =>
+        desenhar(c) + filhasDe(app, c.id).map((s) => desenhar(s)).join('') + (criandoSub === c.id ? linhaDeNovaSub(c) : '')
+      ).join('') +
+      blocoDeArquivadas(emArvore(app, (c) => c.arquivada && (c.natureza ?? 'despesa') === natureza), desenhar)
     );
   };
 
@@ -315,6 +328,43 @@ function pintarCategorias() {
     cabecalhoDeColunas(['categoria', 'aparece em', '', 'uso']) +
     bloco('despesa', 'despesa') +
     bloco('receita', 'receita');
+}
+
+/** A linha com o campo da subcategoria nova; Enter cria e deixa pronta para a próxima. */
+const linhaDeNovaSub = (c) => `<li class="item sub nova-sub" data-id="${escapar(c.id)}">
+    <input type="text" class="em-edicao" data-nova-sub maxlength="60" autocomplete="off" placeholder="nova em ${escapar(c.nome)}" aria-label="Nova subcategoria de ${escapar(c.nome)}">
+    <span class="acoes-item"><button type="button" data-acao="sub-criar">criar</button><button type="button" class="elo" data-acao="sub-nao">fechar</button></span>
+  </li>`;
+
+async function criarSub(id, campo) {
+  const nome = campo.value.trim();
+  if (!nome || campo.disabled) return campo.focus();
+  const mae = app.categorias[id];
+  const natureza = mae.natureza ?? 'despesa';
+  const gemea = gemeaDe(app, nome, { natureza, pai: id });
+  if (gemea) return avisar(gemea.arquivada ? `"${gemea.nome}" já existe em ${mae.nome}, arquivada. Desarquive.` : `Já existe "${gemea.nome}" em ${mae.nome}.`);
+  campo.disabled = true;
+  await estado.aplicarEvento('categoria.criada', {
+    id: novoId('cat'), nome, pai: id, natureza, areas: mae.areas, obrigatoria: Boolean(mae.obrigatoria),
+  });
+  avisar('');
+  await recarregar();
+  document.querySelector('[data-nova-sub]')?.focus();
+}
+
+/** Muda de lugar: '' = vira principal; senão, entra na escolhida, com as subcategorias que tiver. */
+async function moverCategoria(id, item) {
+  const para = item.querySelector('.destino-mover').value || null;
+  const c = app.categorias[id];
+  // As que vão junto também não podem encontrar uma de mesmo nome lá.
+  for (const x of [c, ...(para ? filhasDe(app, id, { arquivadas: true }) : [])]) {
+    const gemea = gemeaDe(app, x.nome, { natureza: c.natureza ?? 'despesa', pai: para, exceto: x.id });
+    if (gemea && gemea.id !== id) return avisar(`Já existe "${gemea.nome}" ${para ? `em ${app.categorias[para].nome}` : 'entre as principais'}. Para juntar as duas, use "fundir".`);
+  }
+  movendo = null;
+  await estado.aplicarEvento('categoria.alterada', { id, pai: para });
+  avisar(para ? `"${c.nome}" agora fica em "${app.categorias[para].nome}", com o histórico dela.` : `"${c.nome}" agora é uma categoria principal.`);
+  await recarregar();
 }
 
 const TITULO_DA_AREA = { caixa: 'em caixa', cartoes: 'cartões', folha: 'folha' };
@@ -438,20 +488,26 @@ function emBlocos(itens, desenhar) {
   const ordenado = [...itens].sort(porNome);
   const ativas = ordenado.filter((i) => !i.arquivada);
   const arquivadas = ordenado.filter((i) => i.arquivada);
-  return (
-    ativas.map(desenhar).join('') +
-    (arquivadas.length
-      ? divisor('arquivadas', arquivadas.length) + arquivadas.map(desenhar).join('')
-      : '')
-  );
+  return ativas.map(desenhar).join('') + blocoDeArquivadas(arquivadas, desenhar);
 }
 
+const blocoDeArquivadas = (lista, desenhar) =>
+  (lista.length ? divisor('arquivadas', lista.length) + lista.map(desenhar).join('') : '');
+
 /** Uma linha da lista: nome editável, o uso à vista e as ações. */
-function linha({ especie, id, nome, meta = '', valor = null, uso, arquivada = false, extras = '', simples = false, sempreAtiva = false }) {
+function linha({ especie, id, nome, meta = '', valor = null, uso, arquivada = false, extras = '', simples = false, sempreAtiva = false, sub = false }) {
   const confirmar = confirmando === `${especie}:${id}`;
   const fundir = fundindo === `${especie}:${id}`;
   const destinos = especie === 'contas' ? [] : destinosDeFusao(especie, id);
-  const acoes = fundir
+  const mover = especie === 'categorias' && movendo === id;
+  const acoes = mover
+    ? `<span class="pergunta">mover para</span>
+       <select class="em-edicao destino-mover" aria-label="Mover para onde">${app.categorias[id].pai ? '<option value="">principal</option>' : ''}${destinosDeMudanca(app, id)
+         .map((d) => `<option value="${escapar(d.id)}">${escapar(d.nome)}</option>`)
+         .join('')}</select>
+       <button type="button" data-acao="mover-sim">mover</button>
+       <button type="button" class="elo" data-acao="mover-nao">não</button>`
+    : fundir
     ? `<span class="pergunta">fundir em</span>
        <select class="em-edicao destino-fusao" aria-label="Fundir em qual">${destinos
          .map((d) => `<option value="${escapar(d.id)}">${escapar(d.nome)}</option>`)
@@ -474,7 +530,7 @@ function linha({ especie, id, nome, meta = '', valor = null, uso, arquivada = fa
     : `<span class="meta">${meta}</span>
     <span class="valor ${valor < 0 ? 'negativo' : ''}">${valor === null ? '' : dinheiroHTML(valor)}</span>`;
 
-  return `<li class="item ${arquivada ? 'arquivada' : ''} ${confirmar || fundir ? 'confirmando' : ''}" data-id="${escapar(id)}">
+  return `<li class="item ${arquivada ? 'arquivada' : ''} ${confirmar || fundir || mover ? 'confirmando' : ''} ${sub ? 'sub' : ''}" data-id="${escapar(id)}">
     <button type="button" class="nome" data-acao="renomear" title="renomear">${escapar(nome)}</button>
     ${meio}
     <span class="uso">${uso}</span>
@@ -489,9 +545,9 @@ function linha({ especie, id, nome, meta = '', valor = null, uso, arquivada = fa
 function destinosDeFusao(especie, id) {
   const item = app[especie]?.[id];
   if (!item) return [];
+  if (especie === 'categorias') return emArvore(app, (o) => o.id !== id && (o.natureza ?? 'despesa') === (item.natureza ?? 'despesa'));
   return Object.values(app[especie])
     .filter((o) => o.id !== id)
-    .filter((o) => especie !== 'categorias' || (o.natureza ?? 'despesa') === (item.natureza ?? 'despesa'))
     .sort(porNome);
 }
 
@@ -518,7 +574,10 @@ async function fundirItem(especie, id, item) {
 }
 
 function contarUso(especie, id) {
-  const n = contagem[especie].get(id) ?? 0;
+  return textoDoUso(contagem[especie].get(id) ?? 0);
+}
+
+function textoDoUso(n) {
   if (n === 0) return '<span class="sem-uso">sem uso</span>';
   return `${n} lançamento${n > 1 ? 's' : ''}`;
 }
@@ -568,7 +627,16 @@ function ligarLista(idDaLista, especie) {
       case 'obrigatoria':
         await estado.aplicarEvento('categoria.alterada', { id, obrigatoria: !app.categorias[id].obrigatoria });
         return recarregar();
-      case 'fundir': fundindo = `${especie}:${id}`; confirmando = null; return pintar();
+      case 'sub':
+        criandoSub = id; movendo = null; fundindo = null; confirmando = null;
+        pintar();
+        return document.querySelector('[data-nova-sub]')?.focus();
+      case 'sub-criar': return criarSub(id, item.querySelector('[data-nova-sub]'));
+      case 'sub-nao': criandoSub = null; avisar(''); return pintar();
+      case 'mover': movendo = id; fundindo = null; confirmando = null; return pintar();
+      case 'mover-nao': movendo = null; avisar(''); return pintar();
+      case 'mover-sim': return moverCategoria(id, item);
+      case 'fundir': fundindo = `${especie}:${id}`; movendo = null; confirmando = null; return pintar();
       case 'fundir-nao': fundindo = null; return pintar();
       case 'fundir-sim': return fundirItem(especie, id, item);
       case 'ciclo': return abrirCiclo(id);
@@ -576,6 +644,13 @@ function ligarLista(idDaLista, especie) {
     }
   });
 }
+
+$('lista-categorias')?.addEventListener('keydown', (e) => {
+  const campo = e.target.closest('[data-nova-sub]');
+  if (!campo) return;
+  if (e.key === 'Enter') { e.preventDefault(); criarSub(campo.closest('[data-id]').dataset.id, campo); }
+  if (e.key === 'Escape') { criandoSub = null; avisar(''); pintar(); }
+});
 
 /** Renomear é livre e vale no passado inteiro: o lançamento aponta pro id. */
 function renomear(especie, id, item) {
@@ -605,7 +680,7 @@ function renomear(especie, id, item) {
     // Renomear para o nome de outro item da mesma lista faz as duas se confundirem (auditoria N).
     const colecao = { categorias: app.categorias, etiquetas: app.etiquetas, detalhes: app.detalhes, contas: app.contas }[especie];
     const gemea = colecao ? Object.values(colecao).find((x) => x.id !== id && !x.arquivada && !x.arquivado && chaveDoNome(x.nome) === chaveDoNome(novo)
-      && (especie !== 'categorias' || x.natureza === colecao[id]?.natureza)) : null;
+      && (especie !== 'categorias' || (x.natureza === colecao[id]?.natureza && (x.pai ?? null) === (colecao[id]?.pai ?? null)))) : null;
     if (gemea) {
       avisar(`Já existe "${gemea.nome}". Para juntar as duas, use "fundir".`);
       return pintar();
@@ -663,8 +738,10 @@ function pedirParaApagar(especie, id) {
 
   confirmando = `${especie}:${id}`;
   const conta = especie === 'contas' ? app.contas[id] : null;
+  const filhas = especie === 'categorias' ? filhasDe(app, id, { arquivadas: true }).length : 0;
   avisar(
-    conta && conta.saldoInicial
+    filhas ? `Apagar ${nome} não apaga ${filhas === 1 ? 'a subcategoria dela: ela vira principal' : `as ${filhas} subcategorias dela: elas viram principais`}.`
+    : conta && conta.saldoInicial
       ? `Apagar ${nome} leva junto o saldo inicial de ${formatarSimples(conta.saldoInicial)}. Ela nunca foi usada, então nada fica órfão.`
       : ''
   );
@@ -815,7 +892,8 @@ async function criar(e, especie, montar) {
   const campos = e.target.elements;
   const nome = campos.nome.value.trim();
   if (!nome) return avisar('Falta o nome.');
-  if (acharPorNome(app[especie], nome)) {
+  const mesmaLista = especie === 'categorias' ? Object.fromEntries(Object.entries(app.categorias).filter(([, c]) => !c.pai)) : app[especie];
+  if (acharPorNome(mesmaLista, nome)) {
     return avisar(`Já existe "${nome}" aqui. Renomeie a que existe, se for o caso.`);
   }
 

@@ -42,6 +42,7 @@ import { csvDosLancamentos } from './core/exportar.js';
 import { criarSugestor } from './core/sugestao-etiquetas.js';
 import { classeDoLancamento } from './core/classes.js';
 import { chaveDoNome } from './core/listas.js';
+import { emArvore, raizDe, comFamilia, filhasDe } from './core/categorias.js';
 import { rendaDaFolha, liquidoPrevisto } from './core/holerite.js';
 import {
   visiveis, lancados, porDataDecrescente, estadoDoLancamento, saldoReal, nomeDaCategoria,
@@ -495,7 +496,7 @@ function pintarLancamentos() {
   ].filter((l) => (ids.has(l.contaId) || ids.has(l.contaDestinoId)) && noPeriodo(dataVista(l)));
 
   const linhas = candidatas
-    .filter((l) => !vista.categoria || l.categoriaId === vista.categoria)
+    .filter(casaComCategoria())
     .filter((l) => !vista.classe || classeDoLancamento(l) === vista.classe)
     .filter((l) => !busca || textoDaLinha(l).includes(busca))
     .sort((a, b) => {
@@ -512,6 +513,21 @@ function pintarLancamentos() {
     : `<li class="vazio">Nada ${busca || vista.categoria || vista.classe ? 'com estes filtros' : vista.modo === 'mes' ? `em ${nomeDoMes(vista.mes)}` : 'neste período'}.</li>`;
   pintarTotais(linhas, ids);
   guardarVista();
+}
+
+/**
+ * O filtro de categoria: a principal traz as subcategorias, "sem:<id>" só o que
+ * ficou direto nela. Qualquer parte de uma compra dividida casa.
+ */
+function categoriasDoFiltro() {
+  if (!vista.categoria) return null;
+  if (vista.categoria.startsWith('sem:')) return new Set([vista.categoria.slice(4)]);
+  return comFamilia(app, [vista.categoria]);
+}
+
+function casaComCategoria() {
+  const ids = categoriasDoFiltro();
+  return (l) => !ids || ids.has(l.categoriaId) || (l.divisao ?? []).some((p) => ids.has(p.categoriaId));
 }
 
 /** O texto em que a busca procura: categoria, detalhe, contas, observação, valor. */
@@ -543,7 +559,9 @@ function pintarFiltros() {
   $('filtro-conta').innerHTML =
     '<option value="todas">todas as contas</option>' +
     contas.map((c) => `<option value="${escapar(c.id)}"${c.id === vista.conta ? ' selected' : ''}>${escapar(c.nome)}</option>`).join('');
-  const categorias = Object.values(app.categorias).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const categorias = emArvore(app).flatMap((c) => (c.id === c.raiz && filhasDe(app, c.id, { arquivadas: true }).length
+    ? [c, { id: `sem:${c.id}`, nome: `${c.nome} · sem subcategoria` }] : [c]));
+  if (vista.categoria && !categorias.some((c) => c.id === vista.categoria)) vista.categoria = '';
   $('filtro-categoria').innerHTML =
     '<option value="">todas as categorias</option>' +
     categorias.map((c) => `<option value="${escapar(c.id)}"${c.id === vista.categoria ? ' selected' : ''}>${escapar(c.nome)}</option>`).join('');
@@ -2319,6 +2337,8 @@ function linhaHTML(l, ids, saldoApos = null) {
     data: dia,
     tipo: nomeDoTom,
     descricao: oque,
+    categoria: app.categorias[l.categoriaId] ? app.categorias[raizDe(app, l.categoriaId)].nome : '',
+    subcategoria: app.categorias[l.categoriaId]?.pai ? app.categorias[l.categoriaId].nome : '',
     detalhes: onde,
     etiquetas: (l.etiquetas ?? []).map((t) => app.etiquetas?.[t]?.nome).filter(Boolean),
     parcela: l.parcela ? `${l.parcela.numero}/${l.parcela.total}` : '',

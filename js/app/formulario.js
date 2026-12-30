@@ -21,6 +21,7 @@ import {
 } from '../core/lancamentos.js';
 import { somarDias, somarMeses, fimDoMes } from '../core/datas.js';
 import { chaveDoNome } from '../core/listas.js';
+import { emArvore, raizDe } from '../core/categorias.js';
 import { ocorrenciaParecida } from '../core/previsto.js';
 import { compradoPorDaCompra, pessoaDoAparelho, curarPessoaDoAparelho, disponivelDe } from '../core/repasse.js';
 import { temCiclo, cicloDaCompra } from '../core/cartao.js';
@@ -77,6 +78,8 @@ const P = {
 `,
   categorias: `
   <div class="categorias" data-papel="categorias" role="group" aria-label="Categoria"></div>
+
+  <div class="subcategorias" data-papel="subcategorias" role="group" aria-label="Subcategoria" hidden></div>
 
   <div class="mais-categorias">
     <button type="button" class="elo" data-papel="b-todas-cat" aria-expanded="false">+ todas</button>
@@ -356,11 +359,8 @@ export async function criarFormulario({
   // reparte o valor; a principal é a categoria escolhida lá em cima.
   const divisao = ligarDivisao(raiz, {
     total: () => valor.centavos(),
-    categorias: () => {
-      const ehGrupo = (c) => Object.values(app.categorias).some((o) => o.pai === c.id);
-      return categoriasDaVez(ehGrupo).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-    },
-    nome: (id) => app?.categorias[id]?.nome ?? '',
+    categorias: () => categoriasDaVez(),
+    nome: (id) => (app ? nomeDaCategoria(app, id) : ''),
     criar: criarCategoriaExtra,
   });
 
@@ -370,12 +370,18 @@ export async function criarFormulario({
     if (pode) divisao.pintar(categoriaId); else divisao.limpar();
   }
 
+  /** A categoria deste nome, do tipo escolhido: a principal antes da subcategoria. */
+  function categoriaChamada(chaveNome) {
+    const iguais = Object.values(app.categorias).filter((c) => chaveDoNome(c.nome) === chaveNome && c.natureza === tipo);
+    return iguais.find((c) => !c.pai) ?? iguais.find((c) => !c.arquivada) ?? iguais[0];
+  }
+
   /** Categoria acrescentada à divisão: acha pelo nome ou cria, sem trocar a principal. */
   async function criarCategoriaExtra(texto) {
     const nome = texto.trim();
     if (!nome) return null;
     const chaveNome = chaveDoNome(nome);
-    let existente = Object.values(app.categorias).find((c) => chaveDoNome(c.nome) === chaveNome && c.natureza === tipo);
+    let existente = categoriaChamada(chaveNome);
     if (existente?.arquivada) await estado.aplicarEvento('categoria.arquivada', { id: existente.id, arquivada: false });
     if (!existente) {
       const id = novoId('cat');
@@ -399,10 +405,13 @@ export async function criarFormulario({
     // recentes, para a lista acompanhar a fase em que você está.
     const todos = Object.values(app.lancamentos).filter((l) => !l.removido && l.categoriaId);
     for (const l of ordemDoApp ? todos.slice(-40) : todos) {
-      usos.set(l.categoriaId, (usos.get(l.categoriaId) || 0) + 1);
+      // A principal soma o uso das subcategorias dela.
+      for (const id of new Set([l.categoriaId, raizDe(app, l.categoriaId)])) usos.set(id, (usos.get(id) || 0) + 1);
     }
-    const ehGrupo = (c) => Object.values(app.categorias).some((o) => o.pai === c.id);
-    return categoriasDaVez(ehGrupo)
+    const cabem = categoriasDaVez();
+    const ids = new Set(cabem.map((c) => c.id));
+    // Só as principais; a subcategoria aparece aqui se a principal dela não cabe nesta conta.
+    return cabem.filter((c) => c.raiz === c.id || !ids.has(c.raiz))
       .sort((a, b) => (usos.get(b.id) || 0) - (usos.get(a.id) || 0) || (a.nome < b.nome ? -1 : 1))
       .slice(0, limite);
   }
@@ -411,11 +420,9 @@ export async function criarFormulario({
    * As categorias que cabem aqui: do tipo escolhido e da área da conta (D26).
    * Lançando na corrente, IR não existe; lançando na folha, Supermercado não.
    */
-  function categoriasDaVez(ehGrupo = () => false) {
+  function categoriasDaVez() {
     const conta = app.contas[contaId];
-    return Object.values(app.categorias).filter(
-      (c) => !c.arquivada && c.natureza === tipo && !ehGrupo(c) && categoriaNaArea(c, conta)
-    );
+    return emArvore(app, (c) => !c.arquivada && c.natureza === tipo && categoriaNaArea(c, conta));
   }
 
   /** "+ todas": a lista inteira do tipo, e criar uma nova ali mesmo (03 §10). */
@@ -424,9 +431,7 @@ export async function criarFormulario({
     el('b-todas-cat').setAttribute('aria-expanded', String(todasCategorias));
     el('todas-categorias').hidden = !todasCategorias;
     if (!todasCategorias) return;
-    const ehGrupo = (c) => Object.values(app.categorias).some((o) => o.pai === c.id);
-    const todas = categoriasDaVez(ehGrupo).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-    pintarListaDoApp(todas);
+    pintarListaDoApp(categoriasDaVez());
   }
 
   /**
@@ -440,7 +445,7 @@ export async function criarFormulario({
     const chave = (t) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR').trim();
     const busca = chave(el('nova-categoria').value);
     const achadas = busca ? todas.filter((c) => chave(c.nome).includes(busca)) : todas;
-    const exata = todas.some((c) => chave(c.nome) === busca);
+    const exata = todas.some((c) => chave(c.curto) === busca);
     const criar = busca && !exata
       ? `<button type="button" class="criar-categoria" data-criar-categoria>+ criar “${escapar(el('nova-categoria').value.trim())}”</button>`
       : busca ? '' : '<button type="button" class="criar-categoria" data-criar-categoria>+ criar categoria</button>';
@@ -455,9 +460,7 @@ export async function criarFormulario({
     if (!nome) return;
     // Sem acento e sem caixa: "Saude" e "Saúde" são a mesma (auditoria N).
     const chave = chaveDoNome(nome);
-    let existente = Object.values(app.categorias).find(
-      (c) => chaveDoNome(c.nome) === chave && c.natureza === tipo
-    );
+    let existente = categoriaChamada(chave);
     if (existente?.arquivada) {
       // Nome de uma arquivada: volta a ela em vez de criar a gêmea.
       await estado.aplicarEvento('categoria.arquivada', { id: existente.id, arquivada: false });
@@ -482,15 +485,27 @@ export async function criarFormulario({
     return { caixa: 'em caixa', cartoes: 'nos cartões', folha: 'na folha', investimentos: 'em investimentos', dividas: 'em dívidas' }[area] ?? '';
   }
 
+  /** As subcategorias da escolhida: opcionais. Tocar na marcada volta para "só a categoria". */
+  function pintarSubcategorias() {
+    const raiz = categoriaId ? raizDe(app, categoriaId) : null;
+    const subs = raiz ? categoriasDaVez().filter((c) => c.raiz === raiz && c.id !== raiz) : [];
+    // A do lançamento aberto aparece mesmo arquivada ou de outra área.
+    if (raiz && categoriaId !== raiz && !subs.some((c) => c.id === categoriaId)) subs.push({ id: categoriaId, curto: app.categorias[categoriaId].nome });
+    el('subcategorias').hidden = !subs.length;
+    el('subcategorias').innerHTML = subs
+      .map((c) => `<button type="button" data-sub="${escapar(c.id)}" aria-pressed="${c.id === categoriaId}">${escapar(c.curto)}</button>`)
+      .join('');
+  }
+
   function pintarCategorias() {
     pintarTodasCategorias();
     const lista = maisUsadas(ordemDoApp ? 3 : 8);
     // A categoria de um lançamento antigo pode não estar mais entre as mais
     // usadas, e ela precisa aparecer marcada: edição que não mostra o que está
     // lá parece ter perdido o dado.
-    if (categoriaId && app.categorias[categoriaId] && !lista.some((c) => c.id === categoriaId)) {
-      lista.push(app.categorias[categoriaId]);
-    }
+    const raiz = categoriaId && app.categorias[categoriaId] ? raizDe(app, categoriaId) : null;
+    if (raiz && !lista.some((c) => c.id === categoriaId || c.id === raiz)) lista.push(app.categorias[raiz]);
+    pintarSubcategorias();
     const outras = ordemDoApp
       ? `<button type="button" class="outras-categorias" data-outras aria-expanded="${todasCategorias}">${todasCategorias ? 'fechar ▴' : 'outras ▾'}</button>`
       : '';
@@ -498,7 +513,7 @@ export async function criarFormulario({
       ? lista
           .map(
             (c) =>
-              `<button type="button" data-id="${c.id}" aria-pressed="${c.id === categoriaId}">${escapar(c.nome)}</button>`
+              `<button type="button" data-id="${c.id}" aria-pressed="${c.id === categoriaId || c.id === raiz}">${escapar(c.nome)}</button>`
           )
           .join('') + outras
       : ordemDoApp
@@ -1499,6 +1514,17 @@ Gravar assim?`)) return false;
     detalheId = null;
   }
 
+  el('subcategorias').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sub]');
+    if (!b) return;
+    const raiz = raizDe(app, categoriaId);
+    categoriaId = b.dataset.sub === categoriaId ? raiz : b.dataset.sub;
+    pintarSubcategorias();
+    pintarTodasCategorias();
+    pintarDivisao();
+    valor.pintar();
+  });
+
   el('categorias').addEventListener('click', (e) => {
     if (e.target.closest('[data-outras]')) {
       todasCategorias = !todasCategorias;
@@ -1513,6 +1539,7 @@ Gravar assim?`)) return false;
     for (const b of el('categorias').querySelectorAll('button')) {
       b.setAttribute('aria-pressed', String(b.dataset.id === categoriaId));
     }
+    pintarSubcategorias();
     pintarTodasCategorias();
     pintarRefino();
     // Tocar na categoria fecha o teclado do celular — e é esse toque que revela

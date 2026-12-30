@@ -14,6 +14,7 @@ import {
   decodificar, lerOFX, lerCSV, linhasDoCSV, casar, chave, idDaRegra, deslocamentoParaFatura,
 } from '../core/importar.js';
 import { categoriaNaArea } from './areas.js';
+import { emArvore } from '../core/categorias.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const comSinal = (v) => `${v < 0 ? '−' : '+'}${formatar(Math.abs(v))}`;
@@ -118,10 +119,8 @@ export function criarImportacao({ aoSalvar } = {}) {
   function opcoesDeCategoria(tipo, escolhida) {
     const natureza = tipo === 'receita' ? 'receita' : 'despesa';
     const conta = contaAtual();
-    const cats = Object.values(app.categorias)
-      .filter((c) => !c.arquivada && (c.natureza ?? 'despesa') === natureza && categoriaNaArea(c, conta))
-      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-    return `<option value="">escolha a categoria</option>${cats.map((c) => `<option value="${esc(c.id)}"${c.id === escolhida ? ' selected' : ''}>${esc(nomeDaCategoria(app, c.id))}</option>`).join('')}`;
+    const cats = emArvore(app, (c) => !c.arquivada && (c.natureza ?? 'despesa') === natureza && categoriaNaArea(c, conta));
+    return `<option value="">escolha a categoria</option>${cats.map((c) => `<option value="${esc(c.id)}"${c.id === escolhida ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}`;
   }
 
   function opcoesDeConta(escolhida) {

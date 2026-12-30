@@ -338,3 +338,17 @@
 .cai-sozinha { flex: 1 1 100%; display: flex; gap: var(--e2); align-items: center; font-size: var(--t-apoio); color: var(--tinta-fraca); }
 .cai-sozinha input { flex: none; min-width: 0; width: auto; }
 .cai-sozinha strong { color: var(--tinta); }
+
+/* ── subcategorias (design/04 §2, D37) ──────────────────────────────────── */
+.item.sub .nome { padding-left: var(--e6); font-weight: 400; }
+.item.nova-sub > input { grid-column: 1 / 3; margin-left: var(--e6); width: auto; }
+.item.nova-sub > .acoes-item { grid-column: 3 / -1; justify-content: flex-start; opacity: 1; }
+.item .destino-mover, .item .destino-fusao { width: auto; max-width: 200px; }
+@media (max-width: 600px) {
+  .item.sub { padding-left: var(--e6); }
+  .item.sub .nome { padding-left: var(--e2); }
+  .item.nova-sub > input { grid-column: 1 / -1; margin-left: 0; }
+  .item.nova-sub > .acoes-item { grid-column: 1 / -1; }
+  #lista-categorias .item .acoes-item { grid-column: 1 / -1; flex-wrap: wrap; justify-content: flex-start; }
+  #lista-categorias .item .uso { grid-column: 2; grid-row: 2; text-align: right; }
+}

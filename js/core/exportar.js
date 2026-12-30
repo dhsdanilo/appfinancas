@@ -4,7 +4,7 @@
 // Formato pensado para o Excel e o LibreOffice em português: separador ";",
 // vírgula decimal, BOM no começo (senão os acentos quebram) e fim de linha CRLF.
 
-const COLUNAS = ['Data', 'Tipo', 'Descrição', 'Detalhes', 'Etiquetas', 'Parcela', 'Situação', 'Valor'];
+const COLUNAS = ['Data', 'Tipo', 'Descrição', 'Categoria', 'Subcategoria', 'Detalhes', 'Etiquetas', 'Parcela', 'Situação', 'Valor'];
 
 const celula = (v) => {
   const t = String(v ?? '');
@@ -22,13 +22,13 @@ export const valorDaPlanilha = (centavos) => {
 };
 
 /**
- * @param linhas [{ data: 'AAAA-MM-DD', tipo, descricao, detalhes, etiquetas: [], parcela, situacao, valor (centavos, com sinal) }]
+ * @param linhas [{ data: 'AAAA-MM-DD', tipo, descricao, categoria, subcategoria, detalhes, etiquetas: [], parcela, situacao, valor (centavos, com sinal) }]
  * @returns o texto do arquivo, com BOM.
  */
 export function csvDosLancamentos(linhas) {
   const dataBR = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '');
   const corpo = linhas.map((l) => [
-    dataBR(l.data), l.tipo, l.descricao, l.detalhes, (l.etiquetas ?? []).join(', '),
+    dataBR(l.data), l.tipo, l.descricao, l.categoria ?? '', l.subcategoria ?? '', l.detalhes, (l.etiquetas ?? []).join(', '),
     l.parcela ?? '', l.situacao, valorDaPlanilha(l.valor),
   ].map(celula).join(';'));
   return `﻿${[COLUNAS.join(';'), ...corpo].join('\r\n')}\r\n`;

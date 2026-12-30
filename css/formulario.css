@@ -697,3 +697,10 @@ input[type="text"].observacao {
 .partes-divisao input[type="range"] { width: 100%; min-width: 0; }
 .nova-parte { display: flex; gap: var(--e2); align-items: center; }
 .nova-parte input { flex: 1; min-width: 0; }
+
+/* ── subcategorias da escolhida: opcionais, numa linha menor (D37) ──────── */
+.subcategorias { flex: none; margin: var(--e2) 0; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e2); padding-left: var(--e3); border-left: 2px solid var(--acento); }
+.subcategorias[hidden] { display: none; }
+.subcategorias button { min-height: 34px; padding: 0 var(--e3); font-size: var(--t-apoio); }
+.subcategorias button[aria-pressed="true"] { border-color: var(--acento); background: var(--acento-fundo); font-weight: 600; }
+@media (pointer: coarse) { .subcategorias button { min-height: 44px; } }

@@ -436,6 +436,10 @@ async function salvar() {
 /** A categoria "Energia elétrica": a que já existe, ou uma nova. */
 async function categoriaDaEnergia() {
   const a = await estado.calcular();
+  // A das faturas já lançadas manda: ela pode ter mudado de nome ou de lugar.
+  const usada = Object.values(a.lancamentos).filter((l) => !l.removido && l.energiaMes && l.categoriaId)
+    .sort((x, y) => (x.energiaMes < y.energiaMes ? 1 : -1)).map((l) => a.categorias[l.categoriaId]).find((c) => c && !c.arquivada);
+  if (usada) return usada.id;
   const achada = Object.values(a.categorias).find((c) => !c.arquivada && c.natureza === 'despesa' && /energia/i.test(c.nome));
   if (achada) return achada.id;
   await estado.aplicarEvento('categoria.criada', { id: 'cat-energia', nome: 'Energia elétrica', natureza: 'despesa' });

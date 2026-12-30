@@ -26,7 +26,7 @@ export const AREAS_PADRAO = ['caixa', 'cartoes'];
  * **Suba este número sempre que mexer em `estadoVazio()` ou na forma que um
  * redutor produz.** O cache é descartável: subir aqui custa um recálculo.
  */
-export const VERSAO_ESTADO = 40;
+export const VERSAO_ESTADO = 41;
 
 /** Anota de que dia em diante um lugar é inteiro de um envelope (ou de nenhum). Sem data = desde sempre. */
 function marcarInteiro(e, lugarId, envelopeId, desde) {
@@ -550,7 +550,7 @@ export const redutores = {
     e.categorias[d.id] = {
       id: d.id,
       nome: d.nome,
-      pai: d.pai ?? null,          // nulo = é grupo (04-categorias §2)
+      pai: paiValido(e, d.id, d.pai, d.natureza ?? 'despesa'), // nulo = principal (04-categorias §2)
       natureza: d.natureza ?? 'despesa',
       // Onde a categoria aparece (D26, design/10 §1). Categoria antiga, de
       // antes disto existir, vale para o dia a dia: em caixa e cartões.
@@ -566,14 +566,32 @@ export const redutores = {
   'categoria.alterada'(e, d) {
     const c = e.categorias[d.id];
     if (!c) return;
-    for (const campo of ['nome', 'pai', 'ordem', 'areas', 'obrigatoria']) {
+    for (const campo of ['nome', 'ordem', 'areas', 'obrigatoria']) {
       if (d[campo] !== undefined) c[campo] = d[campo];
+    }
+    if (d.pai === null) c.pai = null;
+    else if (d.pai !== undefined) {
+      const pai = paiValido(e, d.id, d.pai, c.natureza);
+      if (!pai) return;
+      c.pai = pai;
+      // Dois níveis só: as subcategorias dela vão junto, para a mesma principal.
+      for (const o of Object.values(e.categorias)) if (o.pai === d.id) o.pai = pai;
     }
   },
 
   'categoria.arquivada'(e, d) {
     const c = e.categorias[d.id];
-    if (c) c.arquivada = d.arquivada !== false;
+    if (!c) return;
+    c.arquivada = d.arquivada !== false;
+    delete c.arquivadaCom;
+    // A principal leva as subcategorias, e ao voltar traz só as que foram com
+    // ela; a subcategoria que volta traz a principal.
+    for (const o of Object.values(e.categorias)) {
+      if (o.pai !== c.id) continue;
+      if (c.arquivada && !o.arquivada) { o.arquivada = true; o.arquivadaCom = c.id; }
+      else if (!c.arquivada && o.arquivadaCom === c.id) { o.arquivada = false; delete o.arquivadaCom; }
+    }
+    if (!c.arquivada && e.categorias[c.pai]?.arquivada) e.categorias[c.pai].arquivada = false;
   },
 
   'categoria.removida'(e, d) {
@@ -736,6 +754,14 @@ export const redutores = {
     const f = e.fusoes[d.id];
     if (!f || f.desfeita) return;
     e[f.especie][f.item.id] = f.item;
+    if (f.especie === 'categorias') {
+      f.item.pai = paiValido(e, f.item.id, f.item.pai, f.item.natureza);
+      // As subcategorias voltam para onde estavam, se ninguém as moveu depois.
+      for (const x of f.filhas ?? []) {
+        const c = e.categorias[x.id];
+        if (c && (c.pai ?? null) === x.depois) c.pai = x.antes;
+      }
+    }
     for (const id of f.lancamentos) {
       const l = e.lancamentos[id];
       if (!l) continue;
@@ -925,6 +951,17 @@ export const redutores = {
   },
 };
 
+/**
+ * A principal em que uma categoria pode ficar, ou null: tem de existir, ser da
+ * mesma natureza e ser principal (dois aparelhos podem mover ao mesmo tempo;
+ * quem apontar para uma subcategoria fica com a principal dela).
+ */
+function paiValido(e, id, pai, natureza) {
+  let p = pai ? e.categorias[pai] : null;
+  if (p?.pai) p = e.categorias[p.pai];
+  return p && p.id !== id && (p.natureza ?? 'despesa') === (natureza ?? 'despesa') ? p.id : null;
+}
+
 /** Aplica um evento ao rascunho. Devolve true se o tipo era conhecido. */
 export function aplicar(rascunho, evento) {
   const redutor = redutores[evento.tipo];
@@ -1036,8 +1073,21 @@ function fundir(e, especie, campo, d) {
     }
   }
   delete e[especie][d.de];
+  // As subcategorias da que sai passam para a família da que fica. Fundida
+  // numa subcategoria dela mesma, esta assume o lugar de principal.
+  const filhas = [];
+  if (especie === 'categorias') {
+    const destino = e.categorias[d.para];
+    const nova = destino.pai && destino.pai !== d.de ? destino.pai : d.para;
+    for (const c of Object.values(e.categorias)) {
+      if (c.pai !== d.de) continue;
+      const depois = c.id === nova ? null : nova;
+      filhas.push({ id: c.id, antes: d.de, depois });
+      c.pai = depois;
+    }
+  }
   e.fusoes[d.id] = {
-    id: d.id, especie, campo, item, para: d.para,
+    id: d.id, especie, campo, item, filhas, para: d.para,
     lancamentos: movidos, substituiu, recorrencias, regras, selecoes, etiquetasDeSeries, divisoes, desfeita: false,
   };
 }

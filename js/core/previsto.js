@@ -7,6 +7,7 @@
 // origem dele.
 
 import { hoje, inicioDoMes, fimDoMes, diaNoMes, proximoMes, somarMeses } from './datas.js';
+import { raizDe } from './categorias.js';
 import { temCiclo, cicloDaCompra, vencimentoDoCiclo } from './cartao.js';
 import { visiveis, lancados, parcelasPorVir, saldoReal, sinalDeSaida } from './lancamentos.js';
 import { entradasPrevistas } from './mes-da-conta.js';
@@ -416,7 +417,7 @@ export function ultimoReajuste(r, data = hoje()) {
 }
 
 /**
- * A conta de uma série que um lançamento feito à mão provavelmente é (auditoria D1): mesma conta, mesma categoria e
+ * A conta de uma série que um lançamento feito à mão provavelmente é (auditoria D1): mesma conta, mesma família de categoria e
  * mesmo tipo, no mês da competência, com valor entre metade e o dobro do previsto. Sem ligar o lançamento à série, a
  * conta prevista continua somando junto com a lançada. Devolve a ocorrência prevista ou null.
  */
@@ -424,6 +425,6 @@ export function ocorrenciaParecida(estado, novo, dia = hoje()) {
   if (!novo.categoriaId || (novo.tipo !== 'despesa' && novo.tipo !== 'receita')) return null;
   const mes = novo.dataCompetencia.slice(0, 7);
   return ocorrenciasPrevistas(estado, `${mes}-01`, fimDoMes(`${mes}-01`), dia, { comPassado: true }).find((o) =>
-    o.recorrenciaId && o.tipo === novo.tipo && o.contaId === novo.contaId && o.categoriaId === novo.categoriaId
+    o.recorrenciaId && o.tipo === novo.tipo && o.contaId === novo.contaId && raizDe(estado, o.categoriaId) === raizDe(estado, novo.categoriaId)
     && novo.valor >= o.valor * 0.5 && novo.valor <= o.valor * 2) ?? null;
 }

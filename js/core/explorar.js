@@ -14,6 +14,7 @@
 import { hoje, fimDoMes, somarMeses, proximoMes } from './datas.js';
 import { lancados, partesDaCompra } from './lancamentos.js';
 import { ehProjeto } from './relatorios.js';
+import { comFamilia, raizDe } from './categorias.js';
 
 const mesDe = (dia) => dia.slice(0, 7);
 
@@ -42,7 +43,7 @@ export const selecaoVazia = (s) =>
 function casa(sel, l, ref) {
   if (sel?.contas?.length && !sel.contas.includes(l.contaId)) return false;
   const testes = [];
-  if (sel?.categorias?.length) testes.push(sel.categorias.includes(ref.categoriaId));
+  if (sel?.categorias?.length) testes.push(sel.familia.has(ref.categoriaId));
   if (sel?.etiquetas?.length) testes.push((ref.etiquetas ?? []).some((t) => sel.etiquetas.includes(t)));
   if (sel?.descricoes?.length) testes.push(sel.descricoes.includes(ref.detalheId));
   if (!testes.length) return true;
@@ -55,7 +56,9 @@ function casa(sel, l, ref) {
  * A devolução entra negativa no gasto. A despesa obrigatória da folha (IR) só
  * entra quando a categoria dela foi escolhida.
  */
-export function movimentos(estado, sel, de, ate) {
+export function movimentos(estado, selecao, de, ate) {
+  // A principal escolhida traz as subcategorias dela; escolhidas as duas, conta uma vez.
+  const sel = selecao && { ...selecao, familia: comFamilia(estado, selecao.categorias) };
   const saida = [];
   for (const l of lancados(estado)) {
     if (!l.confirmado || l.dataCompetencia < de || l.dataCompetencia > ate) continue;
@@ -127,11 +130,13 @@ export function periodoAnterior(per) {
 }
 
 /** As chaves de um movimento no agrupamento da lista. Etiqueta pode ser mais de uma. */
-function chavesDe(x, agrupar) {
+function chavesDe(estado, x, agrupar) {
   if (agrupar === 'etiqueta') return x.etiquetas.length ? x.etiquetas : ['—'];
   if (agrupar === 'descricao') return [x.detalheId ?? '—'];
   if (agrupar === 'conta') return [x.contaId ?? '—'];
-  return [x.categoriaId ?? '—'];
+  if (!x.categoriaId) return ['—'];
+  // 'categoria' soma a família na principal; 'sub' separa cada uma.
+  return [agrupar === 'sub' ? x.categoriaId : raizDe(estado, x.categoriaId)];
 }
 
 /**
@@ -150,19 +155,21 @@ export function repartir(valor, chaves) {
 }
 
 /** Soma por chave: [{ chave, valor, vezes, lancamentos }], do maior para o menor. */
-function agruparPor(itens, agrupar) {
+function agruparPor(estado, itens, agrupar) {
   const mapa = new Map();
+  const vistos = new Map();
   for (const x of itens) {
-    const chaves = chavesDe(x, agrupar);
+    const chaves = chavesDe(estado, x, agrupar);
     const partes = repartir(x.valor, chaves);
     for (const chave of chaves) {
-      if (!mapa.has(chave)) mapa.set(chave, { chave, valor: 0, vezes: 0, lancamentos: [] });
+      if (!mapa.has(chave)) { mapa.set(chave, { chave, valor: 0, vezes: 0, lancamentos: [] }); vistos.set(chave, new Set()); }
       const g = mapa.get(chave);
       g.valor += partes.get(chave);
-      // Duas partes da mesma compra, no mesmo grupo (descrição, conta, etiqueta), são uma compra só.
-      const contaDeNovo = !(x.repetida && agrupar !== 'categoria');
-      if (x.valor > 0 && contaDeNovo) g.vezes += 1;
-      if (contaDeNovo) g.lancamentos.push(x.l.id);
+      // Duas partes da mesma compra, no mesmo grupo, são uma compra só.
+      if (vistos.get(chave).has(x.l.id)) continue;
+      vistos.get(chave).add(x.l.id);
+      if (x.valor > 0) g.vezes += 1;
+      g.lancamentos.push(x.l.id);
     }
   }
   return [...mapa.values()].sort((a, b) => b.valor - a.valor);
@@ -179,6 +186,11 @@ function agruparPor(itens, agrupar) {
  * As colunas empilham pelo agrupamento da lista quando ele reparte o total
  * (categoria, descrição, conta); por etiqueta — que pode ser mais de uma por
  * lançamento —, empilham por categoria, para nada contar duas vezes.
+ *
+ * Por categoria, cada grupo é a família inteira, com `subs`: as subcategorias e,
+ * no fim, o que ficou direto na principal — a soma delas é a do grupo. Quando o
+ * filtro deixa uma família só, a lista e as colunas já se abrem nela (`agrupar`
+ * volta como 'sub').
  */
 export function relatorio(estado, sel, per, { natureza = 'gasto', agrupar = 'categoria', tempo = 'mes' } = {}, dia = hoje()) {
   // O mês que ainda corre se compara com o anterior até o mesmo dia: outubro
@@ -193,8 +205,13 @@ export function relatorio(estado, sel, per, { natureza = 'gasto', agrupar = 'cat
   }
   const antes = movimentos(estado, sel, ant.de, ant.ate).filter((x) => x.natureza === natureza);
 
-  const pilha = agrupar === 'etiqueta' ? 'categoria' : agrupar;
-  const ranking = agruparPor(daqui, pilha);
+  const familias = new Set(daqui.map((x) => (x.categoriaId ? raizDe(estado, x.categoriaId) : '—')));
+  const umaFamilia = Boolean(sel?.categorias?.length) && familias.size === 1
+    && daqui.some((x) => estado.categorias[x.categoriaId]?.pai);
+  const porCategoria = umaFamilia ? 'sub' : 'categoria';
+  if (agrupar === 'categoria') agrupar = porCategoria;
+  const pilha = agrupar === 'etiqueta' ? porCategoria : agrupar;
+  const ranking = agruparPor(estado, daqui, pilha);
   const comCor = ranking.slice(0, ranking.length > 7 ? 6 : 7).map((g) => g.chave);
   const series = [...comCor.map((chave) => ({ chave, valor: ranking.find((g) => g.chave === chave).valor })),
     ...(ranking.length > comCor.length ? [{ chave: 'outras', valor: ranking.slice(comCor.length).reduce((t, g) => t + g.valor, 0) }] : [])];
@@ -206,7 +223,7 @@ export function relatorio(estado, sel, per, { natureza = 'gasto', agrupar = 'cat
   for (const x of daqui) {
     const b = doBalde.get(chaveDoBalde(x.l.dataCompetencia));
     if (!b) continue;
-    const k = chavesDe(x, pilha)[0];
+    const k = chavesDe(estado, x, pilha)[0];
     const s = comCor.includes(k) ? k : 'outras';
     b.partes.set(s, (b.partes.get(s) ?? 0) + x.valor);
     b.total += x.valor;
@@ -218,7 +235,22 @@ export function relatorio(estado, sel, per, { natureza = 'gasto', agrupar = 'cat
   // do app não é mês de gasto zero.
   const desde = primeiroMes(estado);
   const contados = baldes.filter((b) => !desde || b.chave >= (tempo === 'ano' ? desde.slice(0, 4) : desde)).length;
-  const antesPorChave = new Map(agruparPor(antes, agrupar).map((g) => [g.chave, g.valor]));
+  const antesPorChave = new Map(agruparPor(estado, antes, agrupar).map((g) => [g.chave, g.valor]));
+  const comAnterior = (lista, mapa) => lista.map((g) => ({ ...g, anterior: mapa.get(g.chave) ?? 0 }));
+  const subsDe = new Map();
+  if (agrupar === 'categoria') {
+    const antesPorSub = new Map(agruparPor(estado, antes, 'sub').map((g) => [g.chave, g.valor]));
+    for (const g of comAnterior(agruparPor(estado, daqui, 'sub'), antesPorSub)) {
+      const raiz = raizDe(estado, g.chave);
+      if (!subsDe.has(raiz)) subsDe.set(raiz, []);
+      subsDe.get(raiz).push(g);
+    }
+    // Só a principal, sem subcategoria com valor: não há o que abrir. O "sem subcategoria" fecha a lista.
+    for (const [raiz, lista] of subsDe) {
+      if (lista.length === 1 && lista[0].chave === raiz) subsDe.delete(raiz);
+      else lista.sort((a, b) => (a.chave === raiz) - (b.chave === raiz) || b.valor - a.valor);
+    }
+  }
 
   return {
     total,
@@ -229,9 +261,10 @@ export function relatorio(estado, sel, per, { natureza = 'gasto', agrupar = 'cat
     projeto: daqui.filter((x) => x.projeto).reduce((t, x) => t + x.valor, 0),
     vazia: !daqui.length,
     baldes,
+    agrupar,
     pilha,
     series,
-    grupos: agruparPor(daqui, agrupar).map((g) => ({ ...g, anterior: antesPorChave.get(g.chave) ?? 0 })),
+    grupos: comAnterior(agruparPor(estado, daqui, agrupar), antesPorChave).map((g) => (subsDe.has(g.chave) ? { ...g, subs: subsDe.get(g.chave) } : g)),
   };
 }
 

@@ -7,6 +7,7 @@ import * as estado from './core/estado.js';
 import { formatar } from './core/dinheiro.js';
 import { hoje, diaCurto, nomeDoMes, somarMeses, somarDias } from './core/datas.js';
 import { nomeDaCategoria } from './core/lancamentos.js';
+import { emArvore, raizDe } from './core/categorias.js';
 import * as rel from './core/relatorios.js';
 import * as ex from './core/explorar.js';
 import { novoId } from './core/id.js';
@@ -104,10 +105,10 @@ async function pintar() {
 }
 
 /** Uma linha que abre nos lançamentos que a formam. */
-function linhaQueAbre(chave, conteudo, ids, acao = '', classe = '') {
+function linhaQueAbre(chave, conteudo, ids, acao = '', classe = '', dentro = null) {
   const aberta = abertas.has(chave);
   return `<button type="button" class="linha-rel ${classe} ${aberta ? 'aberta' : ''}" data-rel-abrir="${esc(chave)}" aria-expanded="${aberta}">${conteudo}</button>
-    ${aberta ? `${acao}${listaDeLancamentos(ids)}` : ''}`;
+    ${aberta ? `${acao}${dentro ?? listaDeLancamentos(ids)}` : ''}`;
 }
 
 function listaDeLancamentos(ids) {
@@ -134,7 +135,7 @@ const abasFinas = (dado, opcoes, atual, rotulo) => `<span class="abas-finas" rol
   `<button type="button" data-${dado}="${v}" aria-pressed="${v === atual}">${esc(n)}</button>`).join('')}</span>`;
 
 const SINGULAR_DA_DIMENSAO = { categorias: 'categoria', etiquetas: 'etiqueta', descricoes: 'descrição', contas: 'conta' };
-const DIMENSAO_DO_AGRUPAMENTO = { categoria: 'categorias', etiqueta: 'etiquetas', descricao: 'descricoes', conta: 'contas' };
+const DIMENSAO_DO_AGRUPAMENTO = { categoria: 'categorias', sub: 'categorias', etiqueta: 'etiquetas', descricao: 'descricoes', conta: 'contas' };
 
 const nomeCat = (id) => nomeDaCategoria(app, id) || 'sem categoria';
 
@@ -144,7 +145,15 @@ function nomeDaChave(agrupar, chave) {
   if (agrupar === 'etiqueta') return chave === '—' ? 'sem etiqueta' : app.etiquetas?.[chave]?.nome ?? 'etiqueta';
   if (agrupar === 'descricao') return chave === '—' ? 'sem descrição' : app.detalhes?.[chave]?.nome ?? 'descrição';
   if (agrupar === 'conta') return app.contas?.[chave]?.nome ?? 'conta';
+  if (agrupar === 'sub' && app.categorias[chave]) return app.categorias[chave].pai ? app.categorias[chave].nome : 'sem subcategoria';
   return nomeCat(chave === '—' ? null : chave);
+}
+
+/** Põe um item no filtro. A subcategoria toma o lugar da principal dela, e a principal, o das suas. */
+function filtrarPor(f, dim, id) {
+  if (f[dim].includes(id)) return;
+  const fica = dim === 'categorias' ? (x) => x !== raizDe(app, id) && raizDe(app, x) !== id : () => true;
+  f[dim] = [...f[dim].filter(fica), id];
 }
 
 function compacto(v) {
@@ -175,8 +184,7 @@ function opcoesDe(dim, escolhidos, tiposDeConta) {
   const opt = (x) => `<option value="${esc(x.id)}">${esc(x.nome)}</option>`;
   if (dim === 'categorias') {
     const nat = tela.vista.natureza === 'renda' ? 'receita' : 'despesa';
-    return Object.values(app.categorias).filter((c) => !c.arquivada && !ja.has(c.id) && c.natureza === nat)
-      .map((c) => ({ ...c, nome: nomeCat(c.id) })).sort(por).map(opt).join('');
+    return emArvore(app, (c) => !c.arquivada && !ja.has(c.id) && c.natureza === nat).map(opt).join('');
   }
   if (dim === 'etiquetas') return Object.values(app.etiquetas ?? {}).filter((t) => !t.arquivada && !ja.has(t.id)).sort(por).map(opt).join('');
   if (dim === 'descricoes') return Object.values(app.detalhes ?? {}).filter((d) => !d.arquivado && !ja.has(d.id)).sort(por).map(opt).join('');
@@ -287,8 +295,8 @@ function abaGastos() {
         ${maisAlto ? `<p class="nota-rel">mais alto: ${esc(rotuloDoBalde(maisAlto.chave))} · ${formatar(maisAlto.total)}</p>` : ''}
       </div>
       <div class="cartao-rel">
-        <p class="rotulo-numero">maior ${esc((AGRUPAR.find(([k]) => k === v.agrupar) ?? [v.agrupar, v.agrupar])[1])}</p>
-        <p class="valor-rel-medio">${esc(nomeDaChave(v.agrupar, maiorGrupo.chave))}</p>
+        <p class="rotulo-numero">maior ${esc(r.agrupar === 'sub' ? 'subcategoria' : (AGRUPAR.find(([k]) => k === v.agrupar) ?? [v.agrupar, v.agrupar])[1])}</p>
+        <p class="valor-rel-medio">${esc(nomeDaChave(r.agrupar, maiorGrupo.chave))}</p>
         <p class="nota-rel">${formatar(maiorGrupo.valor)} · ${r.total ? pct(maiorGrupo.valor / r.total) : ''}</p>
       </div>
     </div>`;
@@ -301,27 +309,40 @@ function abaGastos() {
   // ── a lista, com a cor de cada item (a mesma do gráfico quando a pilha é a lista) ──
   const cores = new Map(r.series.map((x, i) => [x.chave, x.chave === 'outras' ? 'var(--serie-outros)' : cor(i + 1)]));
   const maior = Math.max(...r.grupos.map((x) => x.valor), 1);
-  const dimDoFiltro = DIMENSAO_DO_AGRUPAMENTO[v.agrupar];
-  const lista = r.grupos.slice(0, 30).map((x, k) => {
+  const dimDoFiltro = DIMENSAO_DO_AGRUPAMENTO[r.agrupar];
+  const diferenca = (x) => {
     const d = x.valor - x.anterior;
-    const corDaLinha = r.pilha === v.agrupar && cores.has(x.chave) ? cores.get(x.chave) : cor(k + 1);
-    const filtravel = x.chave !== 'outras' && x.chave !== '—' && !tela.filtros[dimDoFiltro].includes(x.chave);
+    return `<span class="dif-rel ${r.anterior != null ? bomOuRuim(d) : ''}">${r.anterior != null ? comSinal(d) : ''}</span>`;
+  };
+  const filtrarSo = (chave, nome) => `<p class="acao-linha-rel"><button type="button" class="elo" data-ex-filtrar="${dimDoFiltro}:${esc(chave)}">filtrar só por ${esc(nome)} ›</button></p>`;
+  // As subcategorias de uma categoria aberta: a soma delas é a da categoria.
+  const linhasDasSubs = (x) => `<div class="subs-rel">${x.subs.map((s) => {
+    const nome = nomeDaChave('sub', s.chave);
+    return linhaQueAbre(`s:${s.chave}`, `
+      <span class="nome-rel">${esc(nome)}<span class="fino">${s.vezes} ${s.vezes === 1 ? 'vez' : 'vezes'}</span></span>
+      <span class="pct-rel">${x.valor ? pct(s.valor / x.valor) : ''}</span>
+      <span class="valor-rel">${formatar(s.valor)}</span>
+      ${diferenca(s)}`, s.lancamentos, s.chave === x.chave ? '' : filtrarSo(s.chave, nome), 'da-sub');
+  }).join('')}</div>`;
+  const lista = r.grupos.slice(0, 30).map((x, k) => {
+    const corDaLinha = r.pilha === r.agrupar && cores.has(x.chave) ? cores.get(x.chave) : cor(k + 1);
+    const filtravel = x.chave !== 'outras' && x.chave !== '—' && !(r.agrupar === 'sub' && !app.categorias[x.chave]?.pai) && !tela.filtros[dimDoFiltro].includes(x.chave);
     const acao = filtravel
-      ? `<p class="acao-linha-rel"><button type="button" class="elo" data-ex-filtrar="${dimDoFiltro}:${esc(x.chave)}">filtrar só por ${esc(nomeDaChave(v.agrupar, x.chave))} ›</button></p>` : '';
-    return linhaQueAbre(`g:${v.agrupar}:${x.chave}`, `
+      ? filtrarSo(x.chave, nomeDaChave(r.agrupar, x.chave)) : '';
+    return linhaQueAbre(`g:${r.agrupar}:${x.chave}`, `
       <span class="cor-rel" style="background:${corDaLinha}" aria-hidden="true"></span>
-      <span class="nome-rel">${esc(nomeDaChave(v.agrupar, x.chave))}<span class="fino">${x.vezes} ${x.vezes === 1 ? 'vez' : 'vezes'}</span></span>
+      <span class="nome-rel">${esc(nomeDaChave(r.agrupar, x.chave))}<span class="fino">${x.vezes} ${x.vezes === 1 ? 'vez' : 'vezes'}</span></span>
       ${barra(x.valor, maior, corDaLinha)}
       <span class="pct-rel">${r.total ? pct(x.valor / r.total) : ''}</span>
       <span class="valor-rel">${formatar(x.valor)}</span>
-      <span class="dif-rel ${r.anterior != null ? bomOuRuim(d) : ''}">${r.anterior != null ? comSinal(d) : ''}</span>`, x.lancamentos, acao, 'com-cor');
+      ${diferenca(x)}`, x.lancamentos, acao, 'com-cor', x.subs ? linhasDasSubs(x) : null);
   }).join('');
 
   return `${barraDeFerramentas}${linhaDeFiltros}${cartoes}${extra}
     <div class="grafico-rel" id="g-rel"></div>
     <div class="secao-rel">
       <div class="cabeca-lista-rel">${abasFinas('rel-agrupar', AGRUPAR.map(([k, n]) => [k, n.charAt(0).toUpperCase() + n.slice(1)]), v.agrupar, 'Agrupar a lista')}
-        <span class="fino">${r.anterior != null ? `variação contra ${esc(nomeAnterior)} · ` : ''}toque numa linha para ver os lançamentos</span></div>
+        <span class="fino">${r.anterior != null ? `variação contra ${esc(nomeAnterior)} · ` : ''}toque numa linha para abrir</span></div>
       ${lista}
       ${v.agrupar === 'etiqueta' ? '<p class="nota-rel">O valor de um lançamento com mais de uma etiqueta é dividido entre elas: a soma da lista fecha com o total, sem contar duas vezes. Para ver o total inteiro de uma etiqueta, filtre só por ela.</p>' : ''}
     </div>`;
@@ -512,7 +533,7 @@ document.addEventListener('click', async (e) => {
     const i = d.exFiltrar.indexOf(':');
     const dim = d.exFiltrar.slice(0, i);
     const id = d.exFiltrar.slice(i + 1);
-    if (!tela.filtros[dim].includes(id)) tela.filtros[dim] = [...tela.filtros[dim], id];
+    filtrarPor(tela.filtros, dim, id);
     abertas.clear();
     pintar();
     return;
@@ -556,7 +577,7 @@ document.addEventListener('change', (e) => {
   if (add && add.value) {
     const f = add.dataset.exAdd ? tela.filtros : tela.pat;
     const dim = add.dataset.exAdd ?? add.dataset.patAdd;
-    f[dim] = [...f[dim], add.value];
+    filtrarPor(f, dim, add.value);
     pintar();
     return;
   }

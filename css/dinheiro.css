@@ -1718,3 +1718,13 @@ body.abas-no-topo .nuvem { position: absolute; top: var(--e1); right: 0; padding
 /* ── filtro de classificação (despesas, receitas, movimentações) e o "mostrar todas" ─────────────────────── */
 .filtros .filtro-classe { flex: 1 1 100%; }
 .filtros #filtro-limpar { align-self: center; }
+
+/* As subcategorias de uma categoria aberta no relatório (D37). */
+.subs-rel { margin: 0 0 var(--e2) 5px; padding-left: 18px; border-left: 2px solid var(--borda); }
+.linha-rel.da-sub { grid-template-columns: minmax(0, 1fr) auto auto minmax(90px, auto); }
+.linha-rel.da-sub .pct-rel { color: var(--tinta-fraca); font-size: var(--t-miudo); }
+.linha-rel.da-sub .valor-rel { font-weight: 400; }
+@media (max-width: 620px) {
+  .linha-rel.da-sub { grid-template-columns: minmax(0, 1fr) auto; }
+  .linha-rel.da-sub .pct-rel { display: none; }
+}

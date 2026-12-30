@@ -11,6 +11,7 @@ import { deTexto, formatar } from './core/dinheiro.js';
 import { umaVez } from './app/uma-vez.js';
 import { hoje, diaCurto, fimDoMes, somarMeses } from './core/datas.js';
 import { visiveis, nomeDaCategoria } from './core/lancamentos.js';
+import { emArvore } from './core/categorias.js';
 import { ocorrenciasPrevistas, valorDaSerie, proximoReajuste, ultimoReajuste } from './core/previsto.js';
 import { dinheiroHTML } from './app/dinheiro-html.js';
 import { opcoesDeConta, areaDaConta, categoriaNaArea } from './app/areas.js';
@@ -111,9 +112,7 @@ function pintarTipo(tipo) {
   $('campo-categoria').hidden = transf;
   const atual = f().categoria.value;
   const conta = app.contas[f().conta.value];
-  const categorias = Object.values(app.categorias)
-    .filter((c) => !c.arquivada && (c.natureza ?? 'despesa') === tipo && categoriaNaArea(c, conta))
-    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const categorias = emArvore(app, (c) => !c.arquivada && (c.natureza ?? 'despesa') === tipo && categoriaNaArea(c, conta));
   f().categoria.innerHTML =
     '<option value="">—</option>' +
     categorias.map((c) => `<option value="${escapar(c.id)}">${escapar(c.nome)}</option>`).join('');
