@@ -77,10 +77,19 @@ export const PRINCIPAL = `
     <div id="parte-lista">
       <div class="cabeca-lista">
         <h2>Lançamentos</h2>
+        <button type="button" class="elo" id="b-selecionar" aria-pressed="false" title="Marcar vários e trocar a categoria" hidden>selecionar</button>
         <p class="totais" id="totais"></p>
       </div>
-      <p class="nota">Toque num lançamento para corrigir ou apagar; num previsto, para resolver.</p>
+      <p class="aviso-troca" id="aviso-troca" role="status" hidden></p>
+      <p class="nota" id="nota-lista">Toque num lançamento para corrigir ou apagar; num previsto, para resolver.</p>
       <ol id="lista" class="lista"></ol>
+      <div class="barra-selecao" id="barra-selecao" role="group" aria-label="Lançamentos marcados" hidden>
+        <strong id="sel-conta"></strong>
+        <button type="button" class="elo" id="sel-todos"></button>
+        <button type="button" class="elo" id="sel-ultimas">últimas trocas</button>
+        <button type="button" class="principal" id="sel-trocar">Trocar categoria</button>
+        <button type="button" class="elo" id="sel-sair">sair</button>
+      </div>
     </div>
   </section>`;
 

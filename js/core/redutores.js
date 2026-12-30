@@ -26,7 +26,7 @@ export const AREAS_PADRAO = ['caixa', 'cartoes'];
  * **Suba este número sempre que mexer em `estadoVazio()` ou na forma que um
  * redutor produz.** O cache é descartável: subir aqui custa um recálculo.
  */
-export const VERSAO_ESTADO = 41;
+export const VERSAO_ESTADO = 42;
 
 /** Anota de que dia em diante um lugar é inteiro de um envelope (ou de nenhum). Sem data = desde sempre. */
 function marcarInteiro(e, lugarId, envelopeId, desde) {
@@ -65,6 +65,8 @@ export function estadoVazio() {
     energiaConfig: null,
     // Fusões feitas, com o que foi movido — é o que permite desfazer (02 §3.15).
     fusoes: {},
+    // As últimas trocas de categoria em lote, com o antes e o depois de cada coisa (D37).
+    trocas: [],
     // Tipos de evento que este app não conhece. Não é erro fatal (um aparelho
     // mais novo pode ter emitido algo), mas precisa ficar VISÍVEL — dado
     // financeiro ignorado em silêncio é a pior falha possível.
@@ -749,6 +751,71 @@ export const redutores = {
   'etiqueta.fundida'(e, d) { fundir(e, 'etiquetas', 'etiquetas', d); },
   'detalhe.fundido'(e, d) { fundir(e, 'detalhes', 'detalheId', d); },
   'pessoa.fundida'(e, d) { fundirPessoa(e, d); },
+
+  // Trocar a categoria de vários de uma vez (D37): um evento só, com tudo o que
+  // muda (js/core/troca-categoria.js monta), guardando o antes para desfazer.
+  'categoria.trocada'(e, d, evento) {
+    e.trocas ??= [];
+    if (e.trocas.some((t) => t.id === d.id)) return;
+    const copia = (x) => (x ? JSON.parse(JSON.stringify(x)) : null);
+    const troca = { id: d.id, quando: evento?.t ?? null, destinos: d.destinos ?? {}, lancamentos: [], recorrencias: [], regras: [], desfeita: false };
+    for (const x of d.lancamentos ?? []) {
+      const l = e.lancamentos[x.id];
+      if (!l || !e.categorias[x.categoriaId]) continue;
+      const depois = { categoriaId: x.categoriaId, divisao: copia(x.divisao) };
+      troca.lancamentos.push({ id: x.id, antes: { categoriaId: l.categoriaId, divisao: copia(l.divisao) }, depois });
+      l.categoriaId = depois.categoriaId;
+      l.divisao = copia(depois.divisao);
+    }
+    for (const x of d.recorrencias ?? []) {
+      const r = e.recorrencias[x.id];
+      if (!r || !e.categorias[x.categoriaId]) continue;
+      troca.recorrencias.push({ id: x.id, antes: r.categoriaId ?? null, depois: x.categoriaId });
+      r.categoriaId = x.categoriaId;
+    }
+    e.regras ??= {};
+    for (const x of d.regras ?? []) {
+      if (!e.categorias[x.categoriaId]) continue;
+      troca.regras.push({ id: x.id, antes: copia(e.regras[x.id]), depois: x.categoriaId });
+      redutores['regra.definida'](e, x);
+    }
+    // Só as últimas: é um desfazer, não um histórico.
+    e.trocas = [...e.trocas, troca].slice(-20);
+  },
+
+  'troca.desfeita'(e, d) {
+    const t = (e.trocas ?? []).find((x) => x.id === d.id);
+    if (!t || t.desfeita) return;
+    // A de antes pode ter sido fundida em outra no meio do caminho: vale a que ficou.
+    const viva = (id) => {
+      let atual = id;
+      for (let i = 0; i < 20 && atual && !e.categorias[atual]; i += 1) {
+        atual = Object.values(e.fusoes).find((f) => f.especie === 'categorias' && !f.desfeita && f.item.id === atual)?.para ?? null;
+      }
+      return atual;
+    };
+    const iguais = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    for (const x of t.lancamentos) {
+      const l = e.lancamentos[x.id];
+      // O que foi mexido depois da troca é decisão nova, e vale.
+      if (!l || l.categoriaId !== x.depois.categoriaId || !iguais(l.divisao, x.depois.divisao)) continue;
+      if (x.antes.categoriaId && !viva(x.antes.categoriaId)) continue;
+      if ((x.antes.divisao ?? []).some((p) => !e.categorias[p.categoriaId] || p.valor > l.valor)) continue;
+      l.categoriaId = x.antes.categoriaId ? viva(x.antes.categoriaId) : null;
+      l.divisao = x.antes.divisao ? JSON.parse(JSON.stringify(x.antes.divisao)) : null;
+    }
+    for (const x of t.recorrencias) {
+      const r = e.recorrencias[x.id];
+      if (r && r.categoriaId === x.depois) r.categoriaId = x.antes ? viva(x.antes) : null;
+    }
+    for (const x of t.regras) {
+      const g = e.regras?.[x.id];
+      if (!g || g.categoriaId !== x.depois) continue;
+      if (x.antes) g.categoriaId = x.antes.categoriaId ? viva(x.antes.categoriaId) : null;
+      else delete e.regras[x.id];
+    }
+    t.desfeita = true;
+  },
 
   'fusao.desfeita'(e, d) {
     const f = e.fusoes[d.id];

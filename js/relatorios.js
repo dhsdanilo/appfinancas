@@ -315,6 +315,8 @@ function abaGastos() {
     return `<span class="dif-rel ${r.anterior != null ? bomOuRuim(d) : ''}">${r.anterior != null ? comSinal(d) : ''}</span>`;
   };
   const filtrarSo = (chave, nome) => `<p class="acao-linha-rel"><button type="button" class="elo" data-ex-filtrar="${dimDoFiltro}:${esc(chave)}">filtrar só por ${esc(nome)} ›</button></p>`;
+  // O que ficou só na categoria: leva à lista filtrada, pronta para marcar e trocar.
+  const organizar = (id) => `<p class="acao-linha-rel"><button type="button" class="elo" data-ex-organizar="${esc(id)}" data-de="${per.de}" data-ate="${per.ate}">organizar em subcategorias ›</button></p>`;
   // As subcategorias de uma categoria aberta: a soma delas é a da categoria.
   const linhasDasSubs = (x) => `<div class="subs-rel">${x.subs.map((s) => {
     const nome = nomeDaChave('sub', s.chave);
@@ -322,13 +324,13 @@ function abaGastos() {
       <span class="nome-rel">${esc(nome)}<span class="fino">${s.vezes} ${s.vezes === 1 ? 'vez' : 'vezes'}</span></span>
       <span class="pct-rel">${x.valor ? pct(s.valor / x.valor) : ''}</span>
       <span class="valor-rel">${formatar(s.valor)}</span>
-      ${diferenca(s)}`, s.lancamentos, s.chave === x.chave ? '' : filtrarSo(s.chave, nome), 'da-sub');
+      ${diferenca(s)}`, s.lancamentos, s.chave === x.chave ? organizar(x.chave) : filtrarSo(s.chave, nome), 'da-sub');
   }).join('')}</div>`;
   const lista = r.grupos.slice(0, 30).map((x, k) => {
     const corDaLinha = r.pilha === r.agrupar && cores.has(x.chave) ? cores.get(x.chave) : cor(k + 1);
     const filtravel = x.chave !== 'outras' && x.chave !== '—' && !(r.agrupar === 'sub' && !app.categorias[x.chave]?.pai) && !tela.filtros[dimDoFiltro].includes(x.chave);
     const acao = filtravel
-      ? filtrarSo(x.chave, nomeDaChave(r.agrupar, x.chave)) : '';
+      ? filtrarSo(x.chave, nomeDaChave(r.agrupar, x.chave)) : r.agrupar === 'sub' && x.chave !== 'outras' ? organizar(x.chave) : '';
     return linhaQueAbre(`g:${r.agrupar}:${x.chave}`, `
       <span class="cor-rel" style="background:${corDaLinha}" aria-hidden="true"></span>
       <span class="nome-rel">${esc(nomeDaChave(r.agrupar, x.chave))}<span class="fino">${x.vezes} ${x.vezes === 1 ? 'vez' : 'vezes'}</span></span>
@@ -527,6 +529,14 @@ document.addEventListener('click', async (e) => {
     const f = alvoDosFiltros();
     f[dim] = f[dim].filter((x) => x !== d[prefixo].slice(i + 1));
     pintar();
+    return;
+  }
+  if (d.exOrganizar) {
+    // Com subcategorias, a lista só do que ficou direto na categoria; sem nenhuma, a categoria mesma.
+    const temSubs = Object.values(app.categorias).some((c) => c.pai === d.exOrganizar);
+    document.dispatchEvent(new CustomEvent('lancamentos:organizar', {
+      detail: { categoria: `${temSubs ? 'sem:' : ''}${d.exOrganizar}`, de: d.de, ate: d.ate },
+    }));
     return;
   }
   if (d.exFiltrar) {

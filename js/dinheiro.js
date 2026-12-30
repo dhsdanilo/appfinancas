@@ -43,6 +43,8 @@ import { criarSugestor } from './core/sugestao-etiquetas.js';
 import { classeDoLancamento } from './core/classes.js';
 import { chaveDoNome } from './core/listas.js';
 import { emArvore, raizDe, comFamilia, filhasDe } from './core/categorias.js';
+import { podeTrocar } from './core/troca-categoria.js';
+import { criarTrocaDeCategoria } from './app/troca-categoria.js';
 import { rendaDaFolha, liquidoPrevisto } from './core/holerite.js';
 import {
   visiveis, lancados, porDataDecrescente, estadoDoLancamento, saldoReal, nomeDaCategoria,
@@ -151,6 +153,8 @@ const modoDaTela = () => (PAGINA === 'cartoes' ? 'mes' : vista.modo);
 /** Entra numa tela de dinheiro: troca o foco e pinta. */
 function entrar(pagina) {
   if (PAGINA && PAGINA !== pagina) guardarVista();
+  // A seleção é da tela de Lançamentos: saiu dela, acabou.
+  if (pagina !== 'lancamentos') { selecionando = false; marcados.clear(); avisarTroca(''); }
   // O + e o transferir estão no cabeçalho só na página inicial; nas outras, na caixa.
   if (pagina !== 'inicio') document.querySelector('.linha-topo-painel')?.append($('barra-acoes'));
   // O mês acompanha entre as telas: Cartões só salta para a fatura aberta
@@ -241,6 +245,7 @@ async function pintar() {
   if (PAGINA === 'inicio') fila?.pintar(app);
   else $('pendencias').hidden = true;
 
+  if (PAGINA !== 'lancamentos') pintarSelecao([]);
   if (PAGINA === 'inicio') return pintarInicio();
   if (PAGINA === 'lancamentos') return pintarLancamentos();
   return pintarArea();
@@ -473,6 +478,7 @@ function pintarLancamentos() {
   $('subabas').hidden = true;
   abasNoTopo(false);
   $('filtros').hidden = false;
+  $('b-selecionar').hidden = false;
   $('parte-lista').hidden = false;
   $('periodo').hidden = false;
   $('resumo').innerHTML = '';
@@ -507,13 +513,129 @@ function pintarLancamentos() {
 
   // Com uma conta só, cada linha leva o saldo depois dela.
   const umaConta = contas.length === 1 && contas[0].tipo !== 'cartao' ? contas[0] : null;
+  // Só fica marcado o que está à vista: nada muda sem a pessoa ver.
+  const marcaveis = linhas.filter(podeTrocar);
+  for (const id of [...marcados]) if (!marcaveis.some((l) => l.id === id)) marcados.delete(id);
   const saldoApos = umaConta ? saldosCorridos(umaConta) : null;
   $('lista').innerHTML = linhas.length
     ? linhasPorDia(linhas, (l) => linhaHTML(l, ids, saldoApos)).join('')
     : `<li class="vazio">Nada ${busca || vista.categoria || vista.classe ? 'com estes filtros' : vista.modo === 'mes' ? `em ${nomeDoMes(vista.mes)}` : 'neste período'}.</li>`;
   pintarTotais(linhas, ids);
+  pintarSelecao(marcaveis);
   guardarVista();
 }
+
+// ── selecionar vários e trocar a categoria (design/04 §2, D37) ─────────────
+
+let selecionando = false;
+const marcados = new Set();
+let ultimoMarcado = null; // de onde o Shift estende
+let marcaveisNaTela = [];
+let limparAviso = null;
+
+const trocaDeCategoria = criarTrocaDeCategoria({
+  aoTrocar: async ({ id, texto }) => {
+    marcados.clear();
+    ultimoMarcado = null;
+    avisarTroca(`${escapar(texto)} <button type="button" class="elo" data-desfazer-troca="${escapar(id)}">desfazer</button>`);
+    await pintar();
+  },
+});
+
+/** O recado da troca, com o desfazer, por alguns segundos; depois ela continua em "últimas trocas". */
+function avisarTroca(html) {
+  clearTimeout(limparAviso);
+  $('aviso-troca').innerHTML = html;
+  $('aviso-troca').hidden = !html;
+  if (html) limparAviso = setTimeout(() => avisarTroca(''), 20000);
+}
+
+function pintarSelecao(marcaveis) {
+  marcaveisNaTela = marcaveis;
+  $('painel').classList.toggle('selecionando', selecionando);
+  document.body.classList.toggle('com-selecao', selecionando);
+  $('b-selecionar').hidden = PAGINA !== 'lancamentos';
+  $('b-selecionar').setAttribute('aria-pressed', String(selecionando));
+  $('b-selecionar').textContent = selecionando ? 'sair da seleção' : 'selecionar';
+  $('nota-lista').hidden = selecionando;
+  $('barra-selecao').hidden = !selecionando;
+  if (!selecionando) return;
+  const todos = marcaveis.length > 0 && marcados.size === marcaveis.length;
+  $('sel-conta').textContent = marcados.size ? `${marcados.size} ${marcados.size === 1 ? 'marcado' : 'marcados'}` : 'Toque para marcar';
+  $('sel-todos').textContent = todos ? 'desmarcar todos' : `marcar todos (${marcaveis.length})`;
+  $('sel-todos').disabled = !marcaveis.length;
+  $('sel-trocar').disabled = !marcados.size;
+  for (const b of $('lista').querySelectorAll('[data-marcar]')) b.setAttribute('aria-checked', String(marcados.has(b.dataset.marcar)));
+}
+
+function ligarSelecao(ligada) {
+  selecionando = ligada;
+  marcados.clear();
+  ultimoMarcado = null;
+  return pintar();
+}
+
+$('b-selecionar').addEventListener('click', () => ligarSelecao(!selecionando));
+$('sel-sair').addEventListener('click', () => ligarSelecao(false));
+$('sel-ultimas').addEventListener('click', () => trocaDeCategoria.mostrarUltimas(app));
+$('sel-todos').addEventListener('click', () => {
+  const todos = marcados.size === marcaveisNaTela.length;
+  marcados.clear();
+  if (!todos) for (const l of marcaveisNaTela) marcados.add(l.id);
+  pintarSelecao(marcaveisNaTela);
+});
+$('sel-trocar').addEventListener('click', () => {
+  const lista = [...marcados].map(lancamentoOuPrevisto).filter(podeTrocar);
+  if (lista.length) trocaDeCategoria.abrir(app, lista, { familia: categoriasDoFiltro() });
+});
+$('aviso-troca').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-desfazer-troca]');
+  if (!b) return;
+  b.disabled = true;
+  await trocaDeCategoria.desfazer(b.dataset.desfazerTroca);
+  avisarTroca('Troca desfeita.');
+});
+
+// Marcando, a linha inteira é a caixa: nada dela abre, dá baixa ou etiqueta.
+$('lista').addEventListener('click', (e) => {
+  if (!selecionando) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = e.target.closest('li')?.querySelector('[data-marcar]')?.dataset.marcar;
+  if (!id) return;
+  const marcar = !marcados.has(id);
+  const ordem = marcaveisNaTela.map((l) => l.id);
+  const [a, b] = [ordem.indexOf(ultimoMarcado), ordem.indexOf(id)];
+  const trecho = e.shiftKey && a >= 0 ? ordem.slice(Math.min(a, b), Math.max(a, b) + 1) : [id];
+  for (const x of trecho) if (marcar) marcados.add(x); else marcados.delete(x);
+  ultimoMarcado = id;
+  pintarSelecao(marcaveisNaTela);
+}, true);
+// O Shift+clique não pode pintar o texto do intervalo de azul.
+$('lista').addEventListener('mousedown', (e) => { if (selecionando && e.shiftKey) e.preventDefault(); });
+
+/** Tocar no nome da categoria troca só a deste lançamento. */
+function tratarCategoriaDaLinha(alvo) {
+  const nome = alvo.closest?.('[data-cat-lanc]');
+  if (!nome) return false;
+  const l = lancamentoOuPrevisto(nome.dataset.catLanc);
+  if (podeTrocar(l)) trocaDeCategoria.abrir(app, [l], { direto: true });
+  return true;
+}
+
+// O "organizar" dos relatórios: a lista já filtrada, no período de lá, pronta para marcar.
+document.addEventListener('lancamentos:organizar', (e) => {
+  const { categoria, de, ate } = e.detail;
+  focos.lancamentos = { ...FOCO_PADRAO, categoria, classe: '' };
+  vista.tudo = false;
+  if (fimDoMes(de) === ate) {
+    vista.modo = 'mes';
+    vista.mes = de.slice(0, 7);
+  } else Object.assign(vista, { modo: 'intervalo', de, ate });
+  selecionando = true;
+  marcados.clear();
+  location.hash = '#/lancamentos';
+});
 
 /**
  * O filtro de categoria: a principal traz as subcategorias, "sem:<id>" só o que
@@ -2229,6 +2351,12 @@ async function tratarEtiquetaDaLinha(alvo) {
 
 document.addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (e.target.closest?.('[data-cat-lanc]') && !selecionando) {
+    e.preventDefault();
+    e.stopPropagation();
+    tratarCategoriaDaLinha(e.target);
+    return;
+  }
   if (!e.target.closest?.('[data-tag-tirar],[data-tag-por],[data-tag-add]')) return;
   e.preventDefault();
   e.stopPropagation();
@@ -2345,6 +2473,17 @@ function linhaHTML(l, ids, saldoApos = null) {
     situacao: est === 'realizado' ? 'realizado' : l.projetado ? 'previsto' : est,
     valor: sinal === '−' ? -l.valor : l.valor,
   });
+  // O nome da categoria é um toque para trocá-la; na compra dividida não (abre a correção, com as partes).
+  const nomeCat = categoriaDaLinha(l);
+  const trocavel = podeTrocar(l);
+  const comCategoria = (texto) => {
+    const i = trocavel && nomeCat && !(l.divisao?.length > 1) ? texto.indexOf(nomeCat) : -1;
+    if (i < 0) return escapar(texto);
+    return `${escapar(texto.slice(0, i))}<span class="nome-cat" role="button" tabindex="0" data-cat-lanc="${escapar(l.id)}" title="Trocar a categoria">${escapar(nomeCat)}</span>${escapar(texto.slice(i + nomeCat.length))}`;
+  };
+  const naDescricao = Boolean(detalhe) && !devolucao;
+  const caixa = selecionando
+    ? (trocavel ? `<span class="caixa-sel" role="checkbox" aria-checked="${marcados.has(l.id)}" data-marcar="${escapar(l.id)}" aria-label="Marcar"></span>` : '<span class="caixa-sel vazia" aria-hidden="true"></span>') : '';
   const saldo = saldoApos?.has(l.id)
     ? `<span class="saldo-apos ${saldoApos.get(l.id) < 0 ? 'negativo' : ''}">${dinheiroHTML(saldoApos.get(l.id))}</span>`
     : '<span class="saldo-apos"></span>';
@@ -2388,13 +2527,13 @@ function linhaHTML(l, ids, saldoApos = null) {
     ? `<button type="button" class="ir-conta" data-ir-conta="${escapar(lado.conta)}" data-ir-mes="${escapar(lado.mes ?? '')}" title="Abrir ${escapar(app.contas[lado.conta].nome)}" aria-label="Abrir ${escapar(app.contas[lado.conta].nome)}">↗</button>`
     : '<span class="ir-conta sem-ir" aria-hidden="true"></span>';
 
-  return `<li class="com-rapido"><button type="button" class="linha ${tom} ${l.tipo === 'pagamento_fatura' ? 'da-fatura' : ''} ${est === 'realizado' ? '' : est} ${saldoApos ? 'com-saldo' : ''}"
+  return `<li class="com-rapido ${selecionando && !trocavel ? 'nao-marca' : ''}">${caixa}<button type="button" class="linha ${tom} ${l.tipo === 'pagamento_fatura' ? 'da-fatura' : ''} ${est === 'realizado' ? '' : est} ${saldoApos ? 'com-saldo' : ''}"
       ${alvo} aria-label="${acao} ${escapar(nomeDoTom.toLowerCase())} de ${escapar(diaCurto(dia))}">
     <span class="marca" title="${nomeDoTom}" aria-hidden="true">${marca}</span>
     <span class="quando">${escapar(diaCurto(dia))}</span>
     <span class="oque">
-      <span class="cat">${escapar(oque)}${parcela}${etiquetas}</span>
-      <span class="onde">${escapar(onde)}${rotuloEstado}</span>
+      <span class="cat">${naDescricao ? escapar(oque) : comCategoria(oque)}${parcela}${etiquetas}</span>
+      <span class="onde">${naDescricao ? comCategoria(onde) : escapar(onde)}${rotuloEstado}</span>
     </span>
     <span class="quanto ${tom}">${dinheiroHTML(l.valor, { sinal, estimado: Boolean(l.estimado) })}</span>
     ${saldoApos ? saldo : ''}
@@ -2578,6 +2717,7 @@ async function pagarFatura(cartaoId, centavos) {
 
 document.addEventListener('click', async (e) => {
   // As etiquetas da linha vêm antes de tudo: a linha inteira é clicável, e o × não pode abrir a correção.
+  if (tratarCategoriaDaLinha(e.target)) { e.preventDefault(); return; }
   if (await tratarEtiquetaDaLinha(e.target)) { e.preventDefault(); e.stopPropagation(); return; }
   const irTela = e.target.closest('[data-ir-tela]');
   if (irTela) {

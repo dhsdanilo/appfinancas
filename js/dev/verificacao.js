@@ -48,6 +48,7 @@ import * as sugestao from '../core/sugestao-etiquetas.js';
 import * as classes from '../core/classes.js';
 import * as pendencia from '../core/pendencia.js';
 import * as cats from '../core/categorias.js';
+import { planoDeTroca, efeitoNaRenda, podeTrocar, ultimasTrocas } from '../core/troca-categoria.js';
 
 const BANCO_DE_TESTE = 'appfinancas-teste';
 
@@ -3856,6 +3857,84 @@ caso('subcategoria', 'as listas de escolha: a principal seguida das suas; nomes 
   igual(cats.gemeaDe(e, 'Feira', { pai: 'casa' }), null, 'em outra principal pode');
   igual(cats.destinosDeMudanca(e, 'feira').map((c) => c.id), ['casa', 'farm']);
   igual(cats.usosPorFamilia(e, lanc.lancados(e)).get('merc'), 4, 'cada lançamento uma vez');
+});
+
+// ── trocar a categoria em lote (D37) ───────────────────────────────────────
+
+async function trocar(ids, categoriaId, opcoes = {}) {
+  const e = await estado.calcular();
+  const p = planoDeTroca(e, ids.map((id) => e.lancamentos[id]), { destinos: { despesa: categoriaId, receita: categoriaId }, ...opcoes });
+  await estado.aplicarEvento('categoria.trocada', { id: opcoes.id ?? 't1', destinos: { despesa: categoriaId }, lancamentos: p.lancamentos, recorrencias: p.recorrencias, regras: p.regras });
+  return { p, e: await estado.calcular() };
+}
+
+caso('troca em lote', 'a parcela marcada muda a compra inteira, e as devoluções acompanham', async () => {
+  const { ev, lanca } = await comSubcategorias();
+  for (const i of [1, 2, 3]) await lanca(`p${i}`, 1000, 'merc', `2026-1${i - 1}-10`, { parcela: { numero: i, total: 3, compraId: 'cmp' } });
+  await ev('lancamento.registrado', { id: 'dev', tipo: 'estorno', valor: 400, estornoDe: 'p2', categoriaId: 'merc', contaId: 'c', dataCompetencia: '2026-11-10', devolvidoEm: '2026-11-12' });
+  const { p, e } = await trocar(['p1', 'l1'], 'limp');
+  igual([p.lancamentos.length, p.parcelas, p.devolucoes], [5, 2, 1]);
+  igual(['p1', 'p2', 'p3', 'dev', 'l1', 'l2'].map((x) => e.lancamentos[x].categoriaId), ['limp', 'limp', 'limp', 'limp', 'limp', 'feira']);
+  // Marcar só a devolução leva a compra.
+  const { e: e2 } = await trocar(['dev'], 'farm', { id: 't2' });
+  igual(['p1', 'p2', 'p3', 'dev'].map((x) => e2.lancamentos[x].categoriaId), ['farm', 'farm', 'farm', 'farm']);
+});
+
+caso('troca em lote', 'a compra dividida: só a parte da categoria filtrada; sem filtro, fica de fora', async () => {
+  const { ev } = await comSubcategorias();
+  await ev('lancamento.registrado', { id: 'dev', tipo: 'estorno', valor: 600, estornoDe: 'l3', categoriaId: 'merc', divisao: [{ categoriaId: 'merc', valor: 200 }, { categoriaId: 'limp', valor: 300 }, { categoriaId: 'farm', valor: 100 }], contaId: 'c', dataCompetencia: '2026-10-06' });
+  const antes = await estado.calcular();
+  const fora = planoDeTroca(antes, [antes.lancamentos.l3], { destinos: { despesa: 'feira' } });
+  igual([fora.lancamentos.length, fora.divididas], [0, 1], 'sem filtro');
+  const { e } = await trocar(['l3'], 'feira', { familia: cats.comFamilia(antes, ['merc']) });
+  igual(e.lancamentos.l3.divisao, [{ categoriaId: 'feira', valor: 2500 }, { categoriaId: 'farm', valor: 500 }], 'as duas partes da família viram uma');
+  igual(e.lancamentos.l3.categoriaId, 'feira', 'a principal da compra é a da primeira parte');
+  igual(e.lancamentos.dev.divisao, [{ categoriaId: 'feira', valor: 500 }, { categoriaId: 'farm', valor: 100 }], 'a devolução na mesma proporção');
+  const { e: e2 } = await trocar(['l3'], 'farm', { id: 't2', familia: new Set(['feira']) });
+  igual([e2.lancamentos.l3.categoriaId, e2.lancamentos.l3.divisao], ['farm', null], 'sobrou uma categoria: não é mais dividida');
+  igual(deOutubro(e2, null).total, 8000 + 2600 + 3000 - 600 + 700, 'o total não muda');
+});
+
+caso('troca em lote', 'os próximos: a conta fixa e a regra do texto do banco, só se a caixa estiver marcada', async () => {
+  const { ev, lanca } = await comSubcategorias();
+  await ev('recorrencia.criada', { id: 'r', nome: 'Entrega', tipo: 'despesa', contaId: 'c', categoriaId: 'merc', valor: 900, dia: 5, inicio: '2026-10-05' });
+  await lanca('s1', 900, 'merc', '2026-10-05', { recorrenciaId: 'r', textoBanco: 'ENTREGA VERDE 123', etiquetas: ['x'] });
+  const e0 = await estado.calcular();
+  const sem = planoDeTroca(e0, [e0.lancamentos.s1], { destinos: { despesa: 'feira' }, proximos: false });
+  igual([sem.recorrencias.length, sem.regras.length, sem.series, sem.textos], [0, 0, 1, 1], 'desmarcada, a tela ainda sabe que existem');
+  const { e } = await trocar(['s1'], 'feira');
+  igual([e.recorrencias.r.categoriaId, Object.values(e.regras).map((g) => [g.padrao, g.categoriaId, g.etiquetas])], ['feira', [['entrega verde', 'feira', ['x']]]]);
+  await ev('troca.desfeita', { id: 't1' });
+  const d = await estado.calcular();
+  igual([d.recorrencias.r.categoriaId, d.lancamentos.s1.categoriaId, Object.keys(d.regras).length], ['merc', 'merc', 0], 'desfazer devolve os três');
+  // A conta prevista marcada muda a série e não lança nada.
+  const previsto = { id: 'x', projetado: true, recorrenciaId: 'r', tipo: 'despesa', categoriaId: 'merc' };
+  const p = planoDeTroca(d, [previsto], { destinos: { despesa: 'limp' }, proximos: false });
+  igual([p.lancamentos, p.recorrencias], [[], [{ id: 'r', categoriaId: 'limp' }]]);
+});
+
+caso('troca em lote', 'desfazer não mexe no que mudou depois, e só guarda as últimas vinte', async () => {
+  const { ev } = await comSubcategorias();
+  await trocar(['l1', 'l4'], 'casa');
+  await ev('lancamento.alterado', { id: 'l4', categoriaId: 'rep' });
+  await ev('categoria.fundida', { id: 'f', de: 'merc', para: 'farm' });
+  await ev('troca.desfeita', { id: 't1' });
+  let e = await estado.calcular();
+  igual([e.lancamentos.l1.categoriaId, e.lancamentos.l4.categoriaId], ['farm', 'rep'], 'a de antes foi fundida: volta para a que ficou');
+  igual(ultimasTrocas(e).map((t) => t.desfeita), [true]);
+  igual(limpo(await estado.recalcular()), limpo(e), 'cache == recálculo');
+  for (let i = 0; i < 22; i += 1) await trocar(['l2'], i % 2 ? 'feira' : 'limp', { id: `n${i}` });
+  e = await estado.calcular();
+  igual([e.trocas.length, ultimasTrocas(e)[0].id], [20, 'n21']);
+});
+
+caso('troca em lote', 'categoria obrigatória: avisa quanto sai dos gastos; transferência não se marca', async () => {
+  const { ev } = await comSubcategorias();
+  await ev('categoria.criada', { id: 'ir', nome: 'IR', natureza: 'despesa', obrigatoria: true });
+  const e = await estado.calcular();
+  const ida = planoDeTroca(e, [e.lancamentos.l1], { destinos: { despesa: 'ir' } });
+  igual(efeitoNaRenda(e, ida), { viraObrigatorio: 8000, viraGasto: 0 });
+  igual([{ tipo: 'transferencia' }, { tipo: 'pagamento_fatura' }, { tipo: 'despesa', automatico: true }, { tipo: 'estorno' }, { tipo: 'receita' }].map(podeTrocar), [false, false, false, true, true]);
 });
 
 async function limpar() {

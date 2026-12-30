@@ -22,6 +22,7 @@ import {
 import { somarDias, somarMeses, fimDoMes } from '../core/datas.js';
 import { chaveDoNome } from '../core/listas.js';
 import { emArvore, raizDe } from '../core/categorias.js';
+import { devolucoesDe as devolucoesDaCompra } from '../core/troca-categoria.js';
 import { ocorrenciaParecida } from '../core/previsto.js';
 import { compradoPorDaCompra, pessoaDoAparelho, curarPessoaDoAparelho, disponivelDe } from '../core/repasse.js';
 import { temCiclo, cicloDaCompra } from '../core/cartao.js';
@@ -1285,6 +1286,13 @@ Gravar assim?`)) return false;
 
     await estado.aplicarEvento('lancamento.alterado', { id: editando.id, ...mudancas });
     await propagarParaAsIrmas(mudancas);
+    await levarAsDevolucoes(editando, mudancas, mudancas.divisao);
+    // A conta fixa deste lançamento: os próximos meses seguem a categoria nova, se a pessoa quiser.
+    const serie = mudancas.categoriaId ? app.recorrencias[editando.recorrenciaId] : null;
+    if (serie && !(serie.fim && serie.fim < hoje()) && serie.categoriaId !== categoriaId
+      && confirm(`Os próximos de "${serie.nome}" também ficam em ${nomeDaCategoria(app, categoriaId)}?\n\nCancelar: só este muda.`)) {
+      await estado.aplicarEvento('recorrencia.alterada', { id: serie.id, categoriaId });
+    }
     // Corrigir a categoria de um lançamento importado ensina a regra do texto
     // do banco (design/13 §2).
     if (editando.textoBanco && mudancas.categoriaId) {
@@ -1299,6 +1307,17 @@ Gravar assim?`)) return false;
     editando = app.lancamentos[editando.id] ?? editando;
     if (aoSalvar) await aoSalvar();
     return true;
+  }
+
+  /** A devolução é da mesma categoria da compra, senão o abatimento cai no lugar errado (D37). */
+  async function levarAsDevolucoes(compra, mudancas, divisao) {
+    if (mudancas.categoriaId === undefined && divisao === undefined) return;
+    const partes = divisao === undefined ? compra.divisao : divisao;
+    for (const d of devolucoesDaCompra(app, compra.id)) {
+      await estado.aplicarEvento('lancamento.alterado', {
+        id: d.id, categoriaId: mudancas.categoriaId ?? compra.categoriaId, divisao: repartirDivisao(partes, d.valor),
+      });
+    }
   }
 
   /**
@@ -1332,6 +1351,7 @@ Gravar assim?`)) return false;
         ...comuns,
         ...(mudouDivisao ? { divisao: repartirDivisao(mudancas.divisao, irma.valor) } : {}),
       });
+      await levarAsDevolucoes(irma, comuns, mudouDivisao ? repartirDivisao(mudancas.divisao, irma.valor) : undefined);
     }
   }
 
